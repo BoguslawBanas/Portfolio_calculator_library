@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [Unreleased]
+
+### Changed
+- `Plot.drawdown_plot` now measures drawdown on a time-weighted return index by default
+  (`method='twr'`), so deposits, withdrawals, sells and bond maturities no longer show up as
+  gains or losses - previously a profitable sell or a withdrawal appeared as a drawdown, and a
+  deposit could hide a market loss. The previous total-value behavior is still available as
+  `method='value'`. `method` is a new argument before `path_to_save_fig`, so a call passing
+  `path_to_save_fig` positionally must now pass it by keyword.
+
 ## [0.4.4] - 2026-10-24
 
 ### Fixed

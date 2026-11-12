@@ -47,6 +47,9 @@ class Plot:
     ALLOCATION_OVER_TIME_PLOT_KIND_PLOT='plot'
     ALLOCATION_OVER_TIME_PLOT_KIND_STACKED_PLOT='stacked_plot'
 
+    DRAWDOWN_PLOT_METHOD_TWR='twr'
+    DRAWDOWN_PLOT_METHOD_VALUE='value'
+
     def __init__(self, portfolio: Portfolio):
         """portfolio: a constructed Portfolio. Methods reading portfolio.portfolio (money_plot,
         performance_plot, benchmark_comparison_plot, period_return_bar_plot) need
@@ -227,22 +230,57 @@ class Plot:
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
-    def drawdown_plot(self, path_to_save_fig: str=None):
-        """Portfolio total value's (Money_invested + Profit) running peak-to-trough decline over
-        time, as a percentage off its own running all-time high - a risk view money_plot/
-        revenue_plot don't show. Reads self.portfolio.data, not .portfolio, so - like
-        revenue_plot - it needs no prior calculate_irr()/resample()/
-        calculate_money_earned_between_dates_column() call."""
+    @staticmethod
+    def _twr_index(dataframe: pd.DataFrame, portfolio) -> pd.Series:
+        """Time-weighted return index (1.0 at the start), chained from daily returns that
+        exclude cash flows - Money_invested only moves on deposits/withdrawals/buys/sells/
+        maturities, so a day's change in Profit is that day's market move plus dividends/
+        interest, never new money.
+        Each day's return is that change in Profit divided by what was exposed to it: the
+        previous day's held market value (Money_invested + Profit_without_dividends - cash
+        already taken out of the portfolio, e.g. realized gains, isn't counted) plus the day's
+        inflow, if any. Inflows count from the start of their day, so a buy's own first-day move
+        is measured against it; outflows count at the end of their day, since the sold/withdrawn
+        money still earned that day's move. A day with nothing exposed returns 0%."""
+        # Decimal money columns - cast to float, this is rate math.
+        money_invested=dataframe[portfolio.MONEY_INVESTED_COLUMN].astype(float)
+        market_value=money_invested+dataframe[portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)
+        daily_gain=dataframe[portfolio.PROFIT_COLUMN].astype(float).diff().fillna(0.0)
+        inflow=money_invested.diff().fillna(0.0).clip(lower=0.0)
+        exposed=market_value.shift(1).fillna(0.0)+inflow
+
+        daily_return=pd.Series(0.0, index=dataframe.index)
+        funded=exposed>0
+        daily_return[funded]=daily_gain[funded]/exposed[funded]
+        return (1.0+daily_return).cumprod()
+
+    def drawdown_plot(self, method: str=DRAWDOWN_PLOT_METHOD_TWR, path_to_save_fig: str=None):
+        """Running peak-to-trough decline over time, as a percentage off its own running
+        all-time high - a risk view money_plot/revenue_plot don't show. Reads
+        self.portfolio.data, not .portfolio, so - like revenue_plot - it needs no prior
+        calculate_irr()/resample()/calculate_money_earned_between_dates_column() call.
+        method: 'twr' (default) - drawdown of a time-weighted return index (see _twr_index), so
+        deposits, withdrawals, sells and bond maturities don't register as gains or losses - only
+        market moves, dividends and interest do. The usual "how deep did the investments fall"
+        view. Or 'value' - drawdown of total value (Money_invested + Profit) itself, cash flows
+        included: a sell or withdrawal shows as a decline even at a profit, and a deposit can
+        mask a market loss. "How far did my balance fall from its peak"."""
         dataframe=self.portfolio.data
-        # MONEY_INVESTED_COLUMN/PROFIT_COLUMN are Decimal - cast to float for plotly, which
-        # doesn't render Decimal values.
-        total_value=dataframe[self.portfolio.MONEY_INVESTED_COLUMN].astype(float)+dataframe[self.portfolio.PROFIT_COLUMN].astype(float)
-        running_max=total_value.cummax()
+        if method==self.DRAWDOWN_PLOT_METHOD_TWR:
+            series=self._twr_index(dataframe, self.portfolio)
+        elif method==self.DRAWDOWN_PLOT_METHOD_VALUE:
+            # MONEY_INVESTED_COLUMN/PROFIT_COLUMN are Decimal - cast to float for plotly, which
+            # doesn't render Decimal values.
+            series=dataframe[self.portfolio.MONEY_INVESTED_COLUMN].astype(float)+dataframe[self.portfolio.PROFIT_COLUMN].astype(float)
+        else:
+            raise ValueError(f"Unknown drawdown_plot method: {method!r} (expected {self.DRAWDOWN_PLOT_METHOD_TWR!r} or {self.DRAWDOWN_PLOT_METHOD_VALUE!r})")
+
+        running_max=series.cummax()
         # Guarded like Portfolio's own percentage fields - a never-funded/all-zero stretch would
         # otherwise divide by 0.
         drawdown=pd.Series(0.0, index=dataframe.index)
         held=running_max>0
-        drawdown[held]=(total_value[held]-running_max[held])/running_max[held]*100.0
+        drawdown[held]=(series[held]-running_max[held])/running_max[held]*100.0
 
         fig=go.Figure(data=[
             go.Scatter(x=dataframe.index, y=drawdown, mode='lines', fill='tozeroy', line=dict(color=COLOR_CRITICAL))

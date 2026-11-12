@@ -10,6 +10,8 @@ tests can assert on fig.data.
 """
 
 from datetime import date, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -250,9 +252,90 @@ def test_revenue_plot_with_benchmark_adds_revenue_overlay_line(portfolio, captur
     assert list(fig.data[1].y)==pytest.approx(expected.tolist())
 
 
-def test_drawdown_plot_matches_running_peak_to_trough_decline(portfolio, captured_figures):
+def stub_portfolio(money_invested: list, profit_without_dividends: list, profit: list):
+    """Just enough of a Portfolio for drawdown_plot - .data plus the column constants - with
+    exact, hand-picked daily figures (Decimal, like the real money columns), so each case's
+    expected drawdown is known exactly instead of re-derived from FakeTicker prices."""
+    index=pd.date_range('2024-01-01', periods=len(money_invested), freq='D')
+    money=lambda values: [Decimal(str(value)) for value in values]
+    data=pd.DataFrame({
+        Portfolio.MONEY_INVESTED_COLUMN: money(money_invested),
+        Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN: money(profit_without_dividends),
+        Portfolio.PROFIT_COLUMN: money(profit),
+    }, index=index)
+    return SimpleNamespace(
+        data=data,
+        MONEY_INVESTED_COLUMN=Portfolio.MONEY_INVESTED_COLUMN,
+        PROFIT_WITHOUT_DIVIDEND_COLUMN=Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN,
+        PROFIT_COLUMN=Portfolio.PROFIT_COLUMN,
+    )
+
+
+def drawdown_values(portfolio, captured_figures, method: str=None) -> list:
     plot=Plot(portfolio)
-    plot.drawdown_plot()
+    if method is None:
+        plot.drawdown_plot()
+    else:
+        plot.drawdown_plot(method=method)
+    fig, _=captured_figures[-1]
+    return list(fig.data[0].y)
+
+
+def test_drawdown_plot_twr_tracks_market_loss_and_recovery(captured_figures):
+    # 1000 invested; -100, then +50, then +50: returns -10%, +50/900, +50/950 -> index
+    # 1, 1, 0.9, 0.95, 1.0.
+    portfolio=stub_portfolio([0, 1000, 1000, 1000, 1000], [0, 0, -100, -50, 0], [0, 0, -100, -50, 0])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0, 0.0, -10.0, -5.0, 0.0])
+
+
+def test_drawdown_plot_twr_ignores_withdrawals(captured_figures):
+    # Half withdrawn on day 3, no market move at all - not a loss.
+    portfolio=stub_portfolio([0, 1000, 1000, 500, 500], [0]*5, [0]*5)
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0]*5)
+    # Total value does drop by half, though.
+    assert drawdown_values(portfolio, captured_figures, Plot.DRAWDOWN_PLOT_METHOD_VALUE)==pytest.approx([0.0, 0.0, 0.0, -50.0, -50.0])
+
+
+def test_drawdown_plot_twr_ignores_a_profitable_sell(captured_figures):
+    # Bought for 1000, up 200, then fully sold: cost basis leaves Money_invested, the 200 stays in
+    # Profit as realized - no market move on the sell day.
+    portfolio=stub_portfolio([0, 1000, 1000, 0], [0, 0, 200, 0], [0, 0, 200, 200])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0]*4)
+    # Total value drops from 1200 to 200 - a "drawdown" despite the gain.
+    assert drawdown_values(portfolio, captured_figures, Plot.DRAWDOWN_PLOT_METHOD_VALUE)==pytest.approx([0.0, 0.0, 0.0, -100.0*1000/1200])
+
+
+def test_drawdown_plot_twr_is_not_masked_by_a_new_deposit(captured_figures):
+    # Down 10%, then 1000 more deposited with no market move - still 10% below the peak.
+    portfolio=stub_portfolio([0, 1000, 1000, 2000], [0, 0, -100, -100], [0, 0, -100, -100])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0, 0.0, -10.0, -10.0])
+    # Total value (900 -> 1900) sets a new peak instead, hiding the loss.
+    assert drawdown_values(portfolio, captured_figures, Plot.DRAWDOWN_PLOT_METHOD_VALUE)==pytest.approx([0.0, 0.0, -10.0, 0.0])
+
+
+def test_drawdown_plot_twr_measures_a_buy_days_own_move_against_the_new_money(captured_figures):
+    # Bought for 1000 and closed 2% lower the same day - nothing was held the day before, so
+    # that first-day loss is only visible because the inflow counts from the start of its day.
+    portfolio=stub_portfolio([0, 1000, 1000], [0, -20, -20], [0, -20, -20])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0, -2.0, -2.0])
+
+
+def test_drawdown_plot_twr_on_a_real_portfolio_never_rises_above_zero(portfolio, captured_figures):
+    values=drawdown_values(portfolio, captured_figures)
+    assert len(values)==len(portfolio.data)
+    assert values[0]==0.0
+    assert all(value<=1e-9 for value in values)
+
+
+def test_drawdown_plot_rejects_unknown_method(portfolio):
+    plot=Plot(portfolio)
+    with pytest.raises(ValueError, match="Unknown drawdown_plot method"):
+        plot.drawdown_plot(method='nonsense')
+
+
+def test_drawdown_plot_value_method_matches_running_peak_to_trough_decline(portfolio, captured_figures):
+    plot=Plot(portfolio)
+    plot.drawdown_plot(method=Plot.DRAWDOWN_PLOT_METHOD_VALUE)
     fig, path=captured_figures[-1]
 
     assert path is None
