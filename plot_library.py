@@ -31,6 +31,10 @@ class Plot:
     PERFORMANCE_PLOT_RESAMPLE_RULE_MONTHLY='ME'
     PERFORMANCE_PLOT_RESAMPLE_RULE_QUARTERLY='QE'
     PERFORMANCE_PLOT_RESAMPLE_RULE_YEARLY='YE'
+    # Which return series performance_plot/benchmark_comparison_plot chart: 'irr' (money-weighted,
+    # Irr column - needs calculate_irr()) or 'twr' (time-weighted, Twr column - always present).
+    PERFORMANCE_PLOT_METRIC_IRR='irr'
+    PERFORMANCE_PLOT_METRIC_TWR='twr'
 
     ALLOCATION_PLOT_BY_TICKER='ticker'
     ALLOCATION_PLOT_BY_DIRECTORY='directory'
@@ -85,6 +89,26 @@ class Plot:
             benchmark.calculate_irr()
         return benchmark.portfolio[benchmark.IRR_COLUMN].resample(resample_rule).ffill()
 
+    def _portfolio_return(self, metric: str) -> tuple:
+        """(return series, y-axis title) for performance_plot/benchmark_comparison_plot's metric.
+        'irr' runs calculate_irr() first if portfolio.portfolio lacks the Irr column (see ROADMAP.md
+        for why that guard can't create portfolio.portfolio itself); 'twr' reads portfolio.data,
+        where Twr is always present."""
+        if metric==self.PERFORMANCE_PLOT_METRIC_IRR:
+            if self.portfolio.IRR_COLUMN not in self.portfolio.portfolio.columns:
+                self.portfolio.calculate_irr()
+            return self.portfolio.portfolio[self.portfolio.IRR_COLUMN], "IRR (%)"
+        if metric==self.PERFORMANCE_PLOT_METRIC_TWR:
+            return self.portfolio.data[self.portfolio.TWR_COLUMN], "TWR (%)"
+        raise ValueError(f"Unknown performance metric: {metric!r} (expected {self.PERFORMANCE_PLOT_METRIC_IRR!r} or {self.PERFORMANCE_PLOT_METRIC_TWR!r})")
+
+    def _benchmark_return(self, benchmark, metric: str, resample_rule: str) -> pd.Series:
+        """Benchmark's own return series for metric, resampled (ffill) to resample_rule - the
+        overlay counterpart of _portfolio_return."""
+        if metric==self.PERFORMANCE_PLOT_METRIC_IRR:
+            return self._benchmark_irr(benchmark, resample_rule)
+        return benchmark.data[benchmark.TWR_COLUMN].resample(resample_rule).ffill()
+
     def money_plot(self, kind: str=MONEY_PLOT_KIND_PLOT, benchmark=None, benchmark_name: str='Benchmark', path_to_save_fig: str=None):
         """Money invested vs. total revenue over time.
         kind: 'plot' — two overlaid line plots, or 'stacked_plot' — stacked area plot.
@@ -123,76 +147,77 @@ class Plot:
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
-    def performance_plot(self, kind: str=PERFORMANCE_PLOT_KIND_PLOT, resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_WEEKLY, benchmark=None, benchmark_name: str='Benchmark', path_to_save_fig: str=None):
-        """Portfolio performance over time, driven by the Irr column.
-        kind: 'plot' — line plot of IRR, or 'candlestick' — candlestick of IRR aggregated
+    def performance_plot(self, kind: str=PERFORMANCE_PLOT_KIND_PLOT, resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_WEEKLY, benchmark=None, benchmark_name: str='Benchmark', metric: str=PERFORMANCE_PLOT_METRIC_IRR, path_to_save_fig: str=None):
+        """Portfolio performance over time, driven by the Irr or Twr column.
+        kind: 'plot' — line plot of the return, or 'candlestick' — candlestick of it aggregated
         over resample_rule (min/max/first/last per bucket).
         benchmark: optional Benchmark (from Portfolio.simulate_benchmark) to overlay against
-        kind='plot' - both IRR series resampled (ffill) to resample_rule, same as
+        kind='plot' - both series resampled (ffill) to resample_rule, same as
         benchmark_comparison_plot (which this supersedes for kind='plot'). Not supported for
         kind='candlestick' - a second series doesn't overlay cleanly on a candlestick.
-        benchmark_name: legend label for the benchmark's line, used only when benchmark is given."""
-        if self.portfolio.IRR_COLUMN not in self.portfolio.portfolio.columns:
-            self.portfolio.calculate_irr()
-        dataframe=self.portfolio.portfolio
+        benchmark_name: legend label for the benchmark's line, used only when benchmark is given.
+        metric: 'irr' (default) - money-weighted, how the investor's own money did, contribution
+        timing included; needs calculate_irr(). Or 'twr' - time-weighted, how the investments did
+        regardless of when money went in/out; the usual basis for comparing against an index or
+        fund. Both are cumulative since the start, not annualized."""
+        series, axis_title=self._portfolio_return(metric)
 
         if kind==self.PERFORMANCE_PLOT_KIND_PLOT:
             if benchmark is not None:
-                # Kept off money_plot on purpose: IRR is a percentage, and mixing it in would mean a dual-axis chart.
-                portfolio_irr=dataframe[self.portfolio.IRR_COLUMN].resample(resample_rule).ffill()
-                benchmark_irr=self._benchmark_irr(benchmark, resample_rule)
+                # Kept off money_plot on purpose: a return is a percentage, and mixing it in would mean a dual-axis chart.
+                portfolio_series=series.resample(resample_rule).ffill()
+                benchmark_series=self._benchmark_return(benchmark, metric, resample_rule)
                 fig=go.Figure(data=[
-                    go.Scatter(x=portfolio_irr.index, y=portfolio_irr, mode='lines', name='Portfolio', line=dict(color=CATEGORICAL_COLORS[0])),
-                    go.Scatter(x=benchmark_irr.index, y=benchmark_irr, mode='lines', name=benchmark_name, line=dict(color=CATEGORICAL_COLORS[1])),
+                    go.Scatter(x=portfolio_series.index, y=portfolio_series, mode='lines', name='Portfolio', line=dict(color=CATEGORICAL_COLORS[0])),
+                    go.Scatter(x=benchmark_series.index, y=benchmark_series, mode='lines', name=benchmark_name, line=dict(color=CATEGORICAL_COLORS[1])),
                 ])
-                fig.update_layout(xaxis_title="Time", yaxis_title="IRR (%)", legend=dict(x=0, y=1))
+                fig.update_layout(xaxis_title="Time", yaxis_title=axis_title, legend=dict(x=0, y=1))
             else:
                 fig=go.Figure(data=[
-                    go.Scatter(x=dataframe.index, y=dataframe[self.portfolio.IRR_COLUMN], mode='lines', line=dict(color=CATEGORICAL_COLORS[0]))
+                    go.Scatter(x=series.index, y=series, mode='lines', line=dict(color=CATEGORICAL_COLORS[0]))
                 ])
-                fig.update_layout(xaxis_title="Time", yaxis_title="IRR (%)")
+                fig.update_layout(xaxis_title="Time", yaxis_title=axis_title)
             fig.update_yaxes(showgrid=True)
             self._render(fig, path_to_save_fig)
         elif kind==self.PERFORMANCE_PLOT_KIND_CANDLESTICK:
             if benchmark is not None:
                 raise ValueError(f"performance_plot's benchmark overlay isn't supported for kind={kind!r} (only {self.PERFORMANCE_PLOT_KIND_PLOT!r}).")
-            resample_df=dataframe.resample(resample_rule).ffill()
-            open_close_low_high=dataframe[self.portfolio.IRR_COLUMN].resample(resample_rule).aggregate(['min', 'max', 'first', 'last'])
+            open_close_low_high=series.resample(resample_rule).aggregate(['min', 'max', 'first', 'last'])
 
             fig=go.Figure(data=[
                 go.Candlestick(
-                    x=resample_df.index,
+                    x=open_close_low_high.index,
                     open=open_close_low_high['first'],
                     close=open_close_low_high['last'],
                     low=open_close_low_high['min'],
                     high=open_close_low_high['max']
                 )
             ])
-            fig.update_layout(xaxis_title="Time", yaxis_title="IRR (%)")
+            fig.update_layout(xaxis_title="Time", yaxis_title=axis_title)
             fig.update_yaxes(showgrid=True)
             self._render(fig, path_to_save_fig)
         else:
             raise ValueError(f"Unknown performance_plot kind: {kind!r} (expected {self.PERFORMANCE_PLOT_KIND_PLOT!r} or {self.PERFORMANCE_PLOT_KIND_CANDLESTICK!r})")
 
-    def benchmark_comparison_plot(self, benchmark, benchmark_name: str='Benchmark', resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_WEEKLY, path_to_save_fig: str=None):
-        """Overlays this portfolio's own IRR against a Benchmark's - same cash-flow timing,
-        different asset - so the gap between the lines is the portfolio's edge (or lag) over
-        putting the same money into the benchmark instead.
+    def benchmark_comparison_plot(self, benchmark, benchmark_name: str='Benchmark', resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_WEEKLY, metric: str=PERFORMANCE_PLOT_METRIC_IRR, path_to_save_fig: str=None):
+        """Overlays this portfolio's own return against a Benchmark's, so the gap between the
+        lines is the portfolio's edge (or lag) over putting the money into the benchmark instead.
+        With metric='irr' (default) both are money-weighted over the same cash-flow timing; with
+        'twr' both are time-weighted, so the benchmark's line is simply its own total return.
         benchmark: a Benchmark from self.portfolio.simulate_benchmark(ticker, ...).
         benchmark_name: legend label for the benchmark's line.
-        resample_rule: both IRR series are resampled (ffill) to this rule, same as
-        performance_plot. Equivalent to performance_plot(kind='plot', benchmark=benchmark, ...)."""
-        if self.portfolio.IRR_COLUMN not in self.portfolio.portfolio.columns:
-            self.portfolio.calculate_irr()
+        resample_rule: both series are resampled (ffill) to this rule, same as performance_plot.
+        Equivalent to performance_plot(kind='plot', benchmark=benchmark, metric=metric, ...)."""
+        series, axis_title=self._portfolio_return(metric)
 
-        portfolio_irr=self.portfolio.portfolio[self.portfolio.IRR_COLUMN].resample(resample_rule).ffill()
-        benchmark_irr=self._benchmark_irr(benchmark, resample_rule)
+        portfolio_series=series.resample(resample_rule).ffill()
+        benchmark_series=self._benchmark_return(benchmark, metric, resample_rule)
 
         fig=go.Figure(data=[
-            go.Scatter(x=portfolio_irr.index, y=portfolio_irr, mode='lines', name='Portfolio', line=dict(color=CATEGORICAL_COLORS[0])),
-            go.Scatter(x=benchmark_irr.index, y=benchmark_irr, mode='lines', name=benchmark_name, line=dict(color=CATEGORICAL_COLORS[1])),
+            go.Scatter(x=portfolio_series.index, y=portfolio_series, mode='lines', name='Portfolio', line=dict(color=CATEGORICAL_COLORS[0])),
+            go.Scatter(x=benchmark_series.index, y=benchmark_series, mode='lines', name=benchmark_name, line=dict(color=CATEGORICAL_COLORS[1])),
         ])
-        fig.update_layout(xaxis_title="Time", yaxis_title="IRR (%)", legend=dict(x=0, y=1))
+        fig.update_layout(xaxis_title="Time", yaxis_title=axis_title, legend=dict(x=0, y=1))
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
@@ -230,44 +255,20 @@ class Plot:
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
-    @staticmethod
-    def _twr_index(dataframe: pd.DataFrame, portfolio) -> pd.Series:
-        """Time-weighted return index (1.0 at the start), chained from daily returns that
-        exclude cash flows - Money_invested only moves on deposits/withdrawals/buys/sells/
-        maturities, so a day's change in Profit is that day's market move plus dividends/
-        interest, never new money.
-        Each day's return is that change in Profit divided by what was exposed to it: the
-        previous day's held market value (Money_invested + Profit_without_dividends - cash
-        already taken out of the portfolio, e.g. realized gains, isn't counted) plus the day's
-        inflow, if any. Inflows count from the start of their day, so a buy's own first-day move
-        is measured against it; outflows count at the end of their day, since the sold/withdrawn
-        money still earned that day's move. A day with nothing exposed returns 0%."""
-        # Decimal money columns - cast to float, this is rate math.
-        money_invested=dataframe[portfolio.MONEY_INVESTED_COLUMN].astype(float)
-        market_value=money_invested+dataframe[portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)
-        daily_gain=dataframe[portfolio.PROFIT_COLUMN].astype(float).diff().fillna(0.0)
-        inflow=money_invested.diff().fillna(0.0).clip(lower=0.0)
-        exposed=market_value.shift(1).fillna(0.0)+inflow
-
-        daily_return=pd.Series(0.0, index=dataframe.index)
-        funded=exposed>0
-        daily_return[funded]=daily_gain[funded]/exposed[funded]
-        return (1.0+daily_return).cumprod()
-
     def drawdown_plot(self, method: str=DRAWDOWN_PLOT_METHOD_TWR, path_to_save_fig: str=None):
         """Running peak-to-trough decline over time, as a percentage off its own running
         all-time high - a risk view money_plot/revenue_plot don't show. Reads
         self.portfolio.data, not .portfolio, so - like revenue_plot - it needs no prior
         calculate_irr()/resample()/calculate_money_earned_between_dates_column() call.
-        method: 'twr' (default) - drawdown of a time-weighted return index (see _twr_index), so
-        deposits, withdrawals, sells and bond maturities don't register as gains or losses - only
-        market moves, dividends and interest do. The usual "how deep did the investments fall"
+        method: 'twr' (default) - drawdown of the time-weighted return index (1 + Twr/100, see
+        calculator_mixins.twr_percent), so deposits, withdrawals, sells and bond maturities don't
+        register as gains or losses - only market moves, dividends and interest do. The usual "how deep did the investments fall"
         view. Or 'value' - drawdown of total value (Money_invested + Profit) itself, cash flows
         included: a sell or withdrawal shows as a decline even at a profit, and a deposit can
         mask a market loss. "How far did my balance fall from its peak"."""
         dataframe=self.portfolio.data
         if method==self.DRAWDOWN_PLOT_METHOD_TWR:
-            series=self._twr_index(dataframe, self.portfolio)
+            series=1.0+dataframe[self.portfolio.TWR_COLUMN]/100.0
         elif method==self.DRAWDOWN_PLOT_METHOD_VALUE:
             # MONEY_INVESTED_COLUMN/PROFIT_COLUMN are Decimal - cast to float for plotly, which
             # doesn't render Decimal values.

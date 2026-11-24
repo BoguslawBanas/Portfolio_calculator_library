@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from Portfolio_calculator_library import Portfolio
+from Portfolio_calculator_library.calculator_mixins import twr_percent
 
 
 def build_single_stock_portfolio(make_source_dir, make_tickers_json, currency_to='usd'):
@@ -20,6 +21,30 @@ def build_single_stock_portfolio(make_source_dir, make_tickers_json, currency_to
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
     return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to=currency_to)
+
+
+def test_twr_column_is_set_at_construction_from_held_market_value(make_source_dir, make_tickers_json):
+    portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
+    data=portfolio.data
+    twr=data[Portfolio.TWR_COLUMN]
+    # A rate, not money - float, and 0 on the prepended zero day.
+    assert twr.dtype==float
+    assert twr.iloc[0]==pytest.approx(0.0)
+    expected=twr_percent(
+        data[Portfolio.MONEY_INVESTED_COLUMN],
+        data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN],
+        data[Portfolio.PROFIT_COLUMN],
+    )
+    assert twr.tolist()==pytest.approx(expected.tolist())
+
+
+def test_twr_column_survives_calculate_irr_and_resample(make_source_dir, make_tickers_json):
+    portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
+    twr_last=portfolio.data[Portfolio.TWR_COLUMN].iloc[-1]
+    portfolio.calculate_irr()
+    assert portfolio.portfolio[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
+    resampled=portfolio.resample('ME')
+    assert resampled[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
 
 
 def test_single_stock_source_totals_match_the_underlying_stock(make_source_dir, make_tickers_json):

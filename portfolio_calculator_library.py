@@ -17,7 +17,7 @@ from .bank_account_calculator_library import BankAccount
 from .benchmark_calculator_library import Benchmark
 from .cache_library import DiskCache
 from .concurrency_library import Concurrency
-from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row
+from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent
 
 
 class Portfolio(IrrMixin, ReprMixin):
@@ -36,6 +36,9 @@ class Portfolio(IrrMixin, ReprMixin):
     PROFIT_EXCLUDING_DIVIDEND_COLUMN='Profit_excluding_dividends'
     DAILY_RETURN_COLUMN='Daily_return'
     IRR_COLUMN='Irr'
+    # Cumulative time-weighted return (%), float - set in __init__ (see calculator_mixins.
+    # twr_percent), so unlike IRR_COLUMN it needs no calculate_irr() call.
+    TWR_COLUMN='Twr'
     # Working-only columns, created and dropped again within calculate_irr.
     PREV_MONEY_INVESTED_COLUMN='Prev_money_inv'
     TOTAL_MONEY_COLUMN='Total_money'
@@ -258,6 +261,13 @@ class Portfolio(IrrMixin, ReprMixin):
             self.distribution_by_currency_capital_value[key]=100.0*float(value)/float(self.total_capital_value) if self.total_capital_value else 0.0
 
         self.data=self.merge(portfolio_list)
+        # Market value actually held is Money_invested + Profit_without_dividends - realized
+        # gains/dividends already taken out of positions aren't exposed to the next day's move.
+        self.data[self.TWR_COLUMN]=twr_percent(
+            self.data[self.MONEY_INVESTED_COLUMN],
+            self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN],
+            self.data[self.PROFIT_COLUMN],
+        )
 
         if cache_dir is not None:
             DiskCache(cache_dir).evict_stale_if_due()

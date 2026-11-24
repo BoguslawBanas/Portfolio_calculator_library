@@ -44,6 +44,41 @@ def zero_row(dataframe: pd.DataFrame) -> dict:
     return {col: (Decimal('0') if dataframe[col].dtype==object else 0.0) for col in dataframe.columns}
 
 
+def twr_percent(money_invested: pd.Series, market_value: pd.Series, profit: pd.Series, inflows_at_start_of_day: bool=True) -> pd.Series:
+    """Cumulative time-weighted return (%) since the first row, chained from daily returns that
+    exclude cash flows - Money_invested only moves on deposits/withdrawals/buys/sells/
+    maturities, so a day's change in Profit is that day's market move plus dividends/interest,
+    never new money. Used by Portfolio and Benchmark for their TWR column.
+
+    Each day's return is that change in Profit divided by what was exposed to it: the previous
+    day's market_value (what was actually still held - cash already taken out, e.g. realized
+    gains, isn't counted), plus the day's inflow if inflows_at_start_of_day. Outflows always
+    count at the end of their day, since the sold/withdrawn money still earned that day's move.
+    A day with nothing exposed returns 0%.
+
+    inflows_at_start_of_day: True (Portfolio) - new money bought at a recorded price during the
+    day (price_of_unit, a dealer price, ...) carries part of that day's move, so it's counted as
+    exposed, and a buy's own first-day move is measured against it. An approximation - the exact
+    split depends on the intraday purchase price - but a robust one: counting it at the end of
+    the day instead would divide the new money's own move by a possibly tiny previous balance.
+    False (Benchmark) - new money buys at the day's close, so it carries none of that day's
+    move, and only the previous day's holdings are exposed - exact for that case.
+
+    Unlike calculate_irr's money-weighted figure, the timing of contributions doesn't affect it -
+    it measures how the investments did, not how the investor's own money did. Arguments may be
+    Decimal (money) columns; the result is float (a rate, not money)."""
+    money_invested=money_invested.astype(float)
+    daily_gain=profit.astype(float).diff().fillna(0.0)
+    exposed=market_value.astype(float).shift(1).fillna(0.0)
+    if inflows_at_start_of_day:
+        exposed=exposed+money_invested.diff().fillna(0.0).clip(lower=0.0)
+
+    daily_return=pd.Series(0.0, index=money_invested.index)
+    funded=exposed>0
+    daily_return[funded]=daily_gain[funded]/exposed[funded]
+    return ((1.0+daily_return).cumprod()-1.0)*100.0
+
+
 class ReprMixin:
     """__repr__: invested/current_value/revenue summary, from attrs every calculator sets."""
 
