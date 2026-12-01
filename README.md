@@ -147,7 +147,7 @@ Charts for a constructed `Portfolio`, built entirely on `plotly`:
 - `cashflow_plot` — net contributions/withdrawals per resample period, as bars colored by sign
 - `realized_vs_unrealized_profit_plot` — `Profit` split into its realized and unrealized (incl. dividends) components, as a stacked area
 - `dividend_income_plot` — dividends actually received per resample period, as bars, distinct from `revenue_plot`'s cumulative dividend line
-- `ticker_price_plot(ticker)` — one stock/ETF's daily closing price from its first recorded trade to today, with every buy (green up-triangle) and sell (red down-triangle) marked on it at the price it was recorded at (hover shows units, price and a buy's fee). `ticker` is the ticker or ISIN (see `Portfolio.holdings()`). Native currency throughout — the line is the price `yfinance` quotes, the markers use `price_of_unit` as written in the CSV. The price history is fetched when the chart is drawn, since `Portfolio` doesn't keep it
+- `ticker_price_plot(ticker, start_date=None, end_date=None)` — one stock/ETF's daily closing price, with every buy (green up-triangle) and sell (red down-triangle) marked on it at the price it was recorded at. A marker's area is proportional to the trade's size (units × price), scaled so the largest trade shown is a modest 18 px wide and none shrinks below 6 px; buys and sells share one scale, so a green and a red marker are directly comparable. Hover shows units, price, value and a buy's fee. `ticker` is the ticker or ISIN (see `Portfolio.holdings()`). `start_date`/`end_date` (both inclusive, e.g. `'2024-03-01'`) limit the prices and trades drawn, and the marker scale is taken from the trades shown; they default to the first recorded trade and today, and `start_date` may precede the first trade to show the price before buying. Native currency throughout — the line is the price `yfinance` quotes, the markers use `price_of_unit` as written in the CSV. The price history is fetched when the chart is drawn, since `Portfolio` doesn't keep it
 - `ter_plot(kind='ticker')` — fund fees from `ter_json`: `kind='ticker'` shows each fund's TER as a bar (highest first, labeled with its estimated yearly cost, the portfolio's weighted TER in the title); `kind='cost'` shows estimated fees paid so far over time
 - `period_return_bar_plot` — rolling daily return, colored by sign
 - `rolling_return_plot` — rolling annualized return (%) over a trailing window, as a line - a window's profit gain over money invested at the window's start, scaled to a year
@@ -379,6 +379,7 @@ plot.allocation_plot(by="ticker", kind="pie", metric="current_value")
 plot.allocation_plot(by="ticker", kind="histogram", metric="revenue")
 plot.allocation_comparison_plot(by="ticker")
 plot.ticker_price_plot("US0000000001")  # a stock's price with its buys/sells marked (ISIN or ticker)
+plot.ticker_price_plot("US0000000001", start_date="2024-01-01", end_date="2024-06-30")  # just that window
 
 # "What if this same money had gone into SPY instead" - simulate_benchmark reuses this
 # portfolio's own day-by-day contributions (from Money_invested), so the two IRRs are

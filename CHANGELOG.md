@@ -16,9 +16,12 @@ or file layout.
   and sells. `Stock` gains `ticker_by_isin`, `currently_invested_by_ticker`/
   `current_value_by_ticker` (the absolute amounts behind its `distribution_by_ticker_*`
   percentages) and `transactions(ticker)`.
-- `Plot.ticker_price_plot(ticker)` - a stock/ETF's daily price with every buy and sell marked on
-  it at its recorded price. Takes the ticker or the ISIN; native currency; the price history is
-  fetched when the chart is drawn.
+- `Plot.ticker_price_plot(ticker, start_date=None, end_date=None)` - a stock/ETF's daily price
+  with every buy and sell marked on it at its recorded price. Each marker's area is proportional
+  to the trade's size (units * price), normalized so the largest trade shown is small, with buys
+  and sells on one scale. Optional inclusive `start_date`/`end_date` limit the prices and trades
+  drawn. Takes the ticker or the ISIN; native currency; the price history is fetched when the
+  chart is drawn.
 
 ## [0.5.0] - 2026-12-01
 

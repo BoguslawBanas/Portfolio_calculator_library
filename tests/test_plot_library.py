@@ -882,8 +882,8 @@ def test_ticker_price_plot_draws_the_price_line_and_marks_buys_and_sells(make_so
     assert list(sells.y)==[120.0]
     assert buys.marker.symbol=='triangle-up' and buys.marker.color==COLOR_GOOD
     assert sells.marker.symbol=='triangle-down' and sells.marker.color==COLOR_CRITICAL
-    assert list(buys.hovertext)==["10 units @ 98.50, fee 1.00%", "5 units @ 101.25, fee 0.00%"]
-    assert list(sells.hovertext)==["4 units @ 120.00"]  # no fee on a sell
+    assert list(buys.hovertext)==["10 units @ 98.50 = 985.00, fee 1.00%", "5 units @ 101.25 = 506.25, fee 0.00%"]
+    assert list(sells.hovertext)==["4 units @ 120.00 = 480.00"]  # no fee on a sell
     assert 'FAKEUSD' in fig.layout.title.text
     assert fig.layout.yaxis.title.text=="Price (USD)"
 
@@ -939,4 +939,74 @@ def test_ticker_price_plot_empty_price_history_raises_value_error(make_source_di
     with mock.patch('Portfolio_calculator_library.plot_library.PriceSource.fetch_history', return_value=pd.DataFrame()):
         with pytest.raises(ValueError, match="no price history for ticker 'FAKEUSD'"):
             Plot(portfolio).ticker_price_plot('FAKEUSD')
+    assert captured_figures==[]
+
+
+def test_ticker_price_plot_marker_area_is_proportional_to_trade_value_on_one_shared_scale(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('FAKEUSD')
+    fig, _=captured_figures[-1]
+    _, buys, sells=fig.data
+
+    # Trade values (units * recorded price): buys 985.00 and 506.25, the sell 480.00.
+    assert list(buys.marker.size)==pytest.approx([985.0, 506.25])
+    assert list(sells.marker.size)==pytest.approx([480.0])
+    for trace in (buys, sells):
+        assert trace.marker.sizemode=='area'  # area, not diameter, tracks the value
+        assert trace.marker.sizemin==Plot.TICKER_PRICE_PLOT_MIN_MARKER_SIZE
+    # One scale for both: sizeref makes the single largest trade (985) the maximum marker size.
+    assert buys.marker.sizeref==sells.marker.sizeref
+    assert buys.marker.sizeref==pytest.approx(2.0*985.0/Plot.TICKER_PRICE_PLOT_MAX_MARKER_SIZE**2)
+
+
+def test_ticker_price_plot_start_and_end_date_limit_the_prices_and_the_trades_shown(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('FAKEUSD', start_date='2024-02-01', end_date='2024-02-20')
+    fig, _=captured_figures[-1]
+    price, buys, sells=fig.data
+
+    assert pd.Timestamp(price.x[0])==pd.Timestamp('2024-02-01')
+    assert pd.Timestamp(price.x[-1])==pd.Timestamp('2024-02-20')  # end_date is inclusive
+    assert list(buys.x)==[pd.Timestamp('2024-02-10')]  # the 2024-01-15 buy and the 2024-03-01 sell are outside
+    assert len(sells.x)==0
+    # The marker scale comes from what's shown: the lone 506.25 trade is now the largest.
+    assert buys.marker.sizeref==pytest.approx(2.0*506.25/Plot.TICKER_PRICE_PLOT_MAX_MARKER_SIZE**2)
+
+
+def test_ticker_price_plot_end_date_includes_a_trade_on_that_day(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('FAKEUSD', end_date='2024-03-01')
+    fig, _=captured_figures[-1]
+    price, _, sells=fig.data
+
+    assert pd.Timestamp(price.x[0])==pd.Timestamp('2024-01-15')  # start_date still defaults to the first trade
+    assert pd.Timestamp(price.x[-1])==pd.Timestamp('2024-03-01')
+    assert list(sells.x)==[pd.Timestamp('2024-03-01')]
+
+
+def test_ticker_price_plot_start_date_may_precede_the_first_trade(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('FAKEUSD', start_date=date(2024, 1, 1))  # a datetime.date works too
+    fig, _=captured_figures[-1]
+    price, buys, _=fig.data
+
+    assert pd.Timestamp(price.x[0])==pd.Timestamp('2024-01-01')
+    assert list(buys.x)==[pd.Timestamp('2024-01-15'), pd.Timestamp('2024-02-10')]
+
+
+def test_ticker_price_plot_window_without_trades_draws_just_the_price(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('FAKEUSD', start_date='2024-03-10', end_date='2024-03-20')
+    fig, _=captured_figures[-1]
+    price, buys, sells=fig.data
+
+    assert len(price.x)==11
+    assert len(buys.x)==0 and len(sells.x)==0
+    assert buys.marker.sizeref==1.0  # no trade to scale against - must not divide by zero
+
+
+def test_ticker_price_plot_start_date_after_end_date_raises_value_error(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    with pytest.raises(ValueError, match="start_date 2024-03-01 is after end_date 2024-02-01"):
+        Plot(portfolio).ticker_price_plot('FAKEUSD', start_date='2024-03-01', end_date='2024-02-01')
     assert captured_figures==[]

@@ -61,6 +61,10 @@ class Plot:
 
     # yfinance's daily closing-price column, as ticker_price_plot reads it.
     PRICE_COLUMN='Close'
+    # ticker_price_plot's trade markers: the width (px) of the largest trade shown, and the floor
+    # a small trade's marker doesn't shrink below (so it stays visible and hoverable).
+    TICKER_PRICE_PLOT_MAX_MARKER_SIZE=18
+    TICKER_PRICE_PLOT_MIN_MARKER_SIZE=6
 
     def __init__(self, portfolio: Portfolio):
         """portfolio: a constructed Portfolio. Methods reading portfolio.portfolio (money_plot,
@@ -395,13 +399,23 @@ class Plot:
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
-    def ticker_price_plot(self, ticker: str, path_to_save_fig: str=None):
-        """One stock/ETF's daily closing price, from its first recorded buy/sell to today, with
-        every buy (green up-triangle) and sell (red down-triangle) marked on it at the price it
-        was recorded at - hover shows the units, price and (for a buy) fee.
+    def ticker_price_plot(self, ticker: str, start_date=None, end_date=None, path_to_save_fig: str=None):
+        """One stock/ETF's daily closing price with every buy (green up-triangle) and sell (red
+        down-triangle) marked on it at the price it was recorded at. A marker's area is
+        proportional to the trade's size - units * price_of_unit, in the ticker's own currency -
+        scaled so the largest trade shown is TICKER_PRICE_PLOT_MAX_MARKER_SIZE wide and none
+        shrinks below TICKER_PRICE_PLOT_MIN_MARKER_SIZE; buys and sells share one scale, so a
+        green and a red marker are directly comparable. Hover shows the units, price, value and
+        (for a buy) fee.
         ticker: the stock/ETF's ticker or ISIN (see Portfolio.holdings); ValueError, listing the
-        valid ones, if it's neither. Native currency throughout: the line is the price yfinance
-        quotes it in, and the markers use price_of_unit as written in the CSV.
+        valid ones, if it's neither.
+        start_date/end_date: optional window (anything pd.Timestamp parses, e.g. '2024-03-01'),
+        both inclusive - only the prices and trades inside it are drawn, and the marker scale is
+        taken from those trades. start_date defaults to the first recorded trade, end_date to
+        today; start_date may precede the first trade to show the price before buying. ValueError
+        when start_date is after end_date, or when yfinance has no prices in the window.
+        Native currency throughout: the line is the price yfinance quotes it in, and the markers
+        use price_of_unit as written in the CSV.
         Fetches the price history at call time (through PriceSource) - Portfolio doesn't keep it,
         only the Profit/Money_invested columns derived from it. Reads no portfolio.data, so it
         needs no prior calculate_irr() call."""
@@ -412,26 +426,42 @@ class Plot:
         holdings=self.portfolio.holdings()
         currency=holdings.loc[holdings[self.portfolio.HOLDINGS_TICKER_COLUMN]==ticker, self.portfolio.HOLDINGS_CURRENCY_COLUMN].iloc[0]
 
-        start=transactions.index.min()
-        prices=PriceSource.fetch_history(ticker, start=start, end=datetime.today(), repair=True, actions=False)
+        window_start=pd.Timestamp(start_date).normalize() if start_date is not None else transactions.index.min()
+        window_end=pd.Timestamp(end_date).normalize() if end_date is not None else pd.Timestamp.today().normalize()
+        if window_start>window_end:
+            raise ValueError(f"start_date {window_start.date()} is after end_date {window_end.date()}.")
+
+        # yfinance's end is exclusive, so a given end_date is pushed a day to include it; the
+        # default (today) keeps fetching up to now like Stock does.
+        fetch_end=datetime.today() if end_date is None else window_end+pd.Timedelta(days=1)
+        prices=PriceSource.fetch_history(ticker, start=window_start, end=fetch_end, repair=True, actions=False)
+        if not prices.empty:
+            prices.index=prices.index.tz_localize(None).normalize()
+            prices=prices.loc[window_start:window_end]
         if prices.empty:
-            raise ValueError(f"yfinance returned no price history for ticker {ticker!r} (requested {start.date()} to today).")
-        prices.index=prices.index.tz_localize(None).normalize()
+            raise ValueError(f"yfinance returned no price history for ticker {ticker!r} (requested {window_start.date()} to {window_end.date()}).")
+
+        trades_in_window=transactions.loc[window_start:window_end]
+        trades_in_window=trades_in_window.assign(value=trades_in_window['amount_of_units'].astype(float)*trades_in_window['price_of_unit'].astype(float))
+        # The standard plotly recipe for sizemode='area': sizeref makes the largest value render
+        # at the desired maximum marker size. 1.0 only guards an empty window / all-zero values.
+        largest_trade=trades_in_window['value'].max() if not trades_in_window.empty else 0.0
+        size_reference=2.0*largest_trade/self.TICKER_PRICE_PLOT_MAX_MARKER_SIZE**2 if largest_trade>0 else 1.0
 
         fig=go.Figure(data=[
             go.Scatter(x=prices.index, y=prices[self.PRICE_COLUMN], mode='lines', name='Price', line=dict(color=CATEGORICAL_COLORS[0]))
         ])
         for state, name, symbol, color in (('buy', 'Buy', 'triangle-up', COLOR_GOOD), ('sell', 'Sell', 'triangle-down', COLOR_CRITICAL)):
-            trades=transactions[transactions['state']==state]
+            trades=trades_in_window[trades_in_window['state']==state]
             hover=list()
             for _, trade in trades.iterrows():
-                text=f"{trade['amount_of_units']:g} units @ {trade['price_of_unit']:.2f}"
+                text=f"{trade['amount_of_units']:g} units @ {trade['price_of_unit']:.2f} = {trade['value']:.2f}"
                 if pd.notna(trade['fee']):
                     text+=f", fee {trade['fee']:.2%}"
                 hover.append(text)
             fig.add_trace(go.Scatter(
                 x=trades.index, y=trades['price_of_unit'], mode='markers', name=name, hovertext=hover, hoverinfo='x+text',
-                marker=dict(symbol=symbol, size=11, color=color, line=dict(width=1, color='white'))
+                marker=dict(symbol=symbol, size=trades['value'], sizemode='area', sizeref=size_reference, sizemin=self.TICKER_PRICE_PLOT_MIN_MARKER_SIZE, color=color, line=dict(width=1, color='white'))
             ))
         fig.update_layout(xaxis_title="Time", yaxis_title=f"Price ({currency})", title=f"{ticker} price with buys and sells")
         fig.update_yaxes(showgrid=True)
