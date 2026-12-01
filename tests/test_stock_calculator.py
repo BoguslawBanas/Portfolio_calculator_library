@@ -366,3 +366,88 @@ def test_get_ticker_from_dataframe(make_source_dir, make_tickers_json):
     )
     df=pd.DataFrame({'isin': ['FAKEUSD']})
     assert stock._get_ticker_from_dataframe(df)=='FAKEUSD'
+
+
+FUND_AND_STOCK_BUYS={'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                                "2024-01-15,IE0000000001,10,100.0,0.0\n"
+                                "2024-01-15,US0000000001,5,100.0,0.0\n"}
+FUND_AND_STOCK_TICKERS={"IE0000000001": "FUNDUSD", "US0000000001": "FAKEUSD"}
+
+
+def expected_ter_cost(frame, ter):
+    market_value=frame[Stock.MONEY_INVESTED_COLUMN].astype(float)+frame[Stock.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)
+    return (market_value*ter/100.0/365).cumsum()
+
+
+def test_ter_json_sets_ter_and_yearly_cost_per_ticker(make_source_dir, make_tickers_json):
+    # An ISIN missing from ter_json (the single stock) is 0%; one not in this directory is ignored.
+    ter_json=make_tickers_json({"IE0000000001": 0.2, "IE9999999999": 0.5}, filename='ter.json')
+    stock=build_stock(make_source_dir, make_tickers_json, FUND_AND_STOCK_BUYS, FUND_AND_STOCK_TICKERS, ter_json=ter_json)
+
+    assert stock.ter_by_ticker=={'FUNDUSD': 0.2, 'FAKEUSD': 0.0}
+    fund_value=float(stock.total_current_value)*stock.distribution_by_ticker_current_value['FUNDUSD']/100.0
+    assert float(stock.ter_cost_per_year_by_ticker['FUNDUSD'])==pytest.approx(fund_value*0.002, abs=0.01)
+    assert float(stock.ter_cost_per_year_by_ticker['FAKEUSD'])==0.0
+    assert stock.total_ter_cost_per_year==stock.ter_cost_per_year_by_ticker['FUNDUSD']
+
+
+def test_ter_cost_column_accrues_daily_on_held_value(make_source_dir, make_tickers_json):
+    ter_json=make_tickers_json({"IE0000000001": 0.2}, filename='ter.json')
+    stock=build_stock(
+        make_source_dir, make_tickers_json,
+        {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,IE0000000001,10,100.0,0.0\n"},
+        {"IE0000000001": "FUNDUSD"}, ter_json=ter_json,
+    )
+    data=stock.data
+    expected=expected_ter_cost(data, 0.2)
+    assert data[Stock.TER_COST_COLUMN].astype(float).tolist()==pytest.approx(expected.tolist(), abs=0.006)
+    # Roughly 0.2% a year of ~1000 held.
+    years_held=len(data)/365.0
+    assert float(data[Stock.TER_COST_COLUMN].iloc[-1])==pytest.approx(1000*0.002*years_held, rel=0.1)
+
+
+def test_ter_cost_stops_accruing_once_fully_sold(make_source_dir, make_tickers_json):
+    ter_json=make_tickers_json({"IE0000000001": 0.2}, filename='ter.json')
+    stock=build_stock(
+        make_source_dir, make_tickers_json,
+        {
+            'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,IE0000000001,10,100.0,0.0\n",
+            'sell.csv': "date,isin,amount_of_units,price_of_unit\n2024-03-01,IE0000000001,10,120.0\n",
+        },
+        {"IE0000000001": "FUNDUSD"}, ter_json=ter_json,
+    )
+    cost=stock.data[Stock.TER_COST_COLUMN]
+    assert cost.loc['2024-03-01']>0
+    assert (cost.loc['2024-03-01':]==cost.loc['2024-03-01']).all()
+    assert float(stock.total_ter_cost_per_year)==0.0  # nothing held today
+
+
+def test_without_ter_json_every_ter_figure_is_zero(make_source_dir, make_tickers_json):
+    stock=build_stock(make_source_dir, make_tickers_json, FUND_AND_STOCK_BUYS, FUND_AND_STOCK_TICKERS)
+    assert stock.ter_by_ticker=={'FUNDUSD': 0.0, 'FAKEUSD': 0.0}
+    assert float(stock.total_ter_cost_per_year)==0.0
+    assert (stock.data[Stock.TER_COST_COLUMN].astype(float)==0.0).all()
+
+
+def test_ter_cost_is_added_to_a_separately_computed_native_currency_frame(make_source_dir, make_tickers_json):
+    ter_json=make_tickers_json({"DE0000000002": 0.3}, filename='ter.json')
+    stock=build_stock(
+        make_source_dir, make_tickers_json,
+        {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,DE0000000002,5,50.0,0.0\n"},
+        {"DE0000000002": "FAKEEUR"}, currency_to='usd', include_native_currency=True, ter_json=ter_json,
+    )
+    native=stock.native_data['FAKEEUR']
+    assert native[Stock.TER_COST_COLUMN].astype(float).tolist()==pytest.approx(expected_ter_cost(native, 0.3).tolist(), abs=0.006)
+
+
+@pytest.mark.parametrize("ter", [-0.1, 100, "0.2", True, None])
+def test_invalid_ter_raises_value_error(make_source_dir, make_tickers_json, ter):
+    ter_json=make_tickers_json({"IE0000000001": ter}, filename='ter.json')
+    with pytest.raises(ValueError, match="TER for 'IE0000000001'"):
+        build_stock(make_source_dir, make_tickers_json, FUND_AND_STOCK_BUYS, FUND_AND_STOCK_TICKERS, ter_json=ter_json)
+
+
+def test_ter_json_that_is_not_an_object_raises_value_error(make_source_dir, make_tickers_json):
+    ter_json=make_tickers_json([0.2], filename='ter.json')
+    with pytest.raises(ValueError, match="ter_json must contain a JSON object"):
+        build_stock(make_source_dir, make_tickers_json, FUND_AND_STOCK_BUYS, FUND_AND_STOCK_TICKERS, ter_json=ter_json)

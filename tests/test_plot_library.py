@@ -390,6 +390,50 @@ def test_drawdown_plot_twr_on_a_real_portfolio_never_rises_above_zero(portfolio,
     assert all(value<=1e-9 for value in values)
 
 
+def build_ter_portfolio(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                   "2024-01-15,IE0000000001,10,100.0,0.0\n"
+                   "2024-01-15,IE0000000002,10,100.0,0.0\n"
+                   "2024-01-15,US0000000001,5,100.0,0.0\n",
+    })
+    tickers_json=make_tickers_json({"IE0000000001": "FUNDAUSD", "IE0000000002": "FUNDBUSD", "US0000000001": "FAKEUSD"})
+    ter_json=make_tickers_json({"IE0000000001": 0.07, "IE0000000002": 0.2}, filename='ter.json')
+    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
+
+
+def test_ter_plot_by_ticker_shows_only_funds_highest_ter_first(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_ter_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ter_plot()
+    fig, path=captured_figures[-1]
+
+    assert path is None
+    assert list(fig.data[0].x)==['FUNDBUSD', 'FUNDAUSD']  # FAKEUSD (0%) left out
+    assert list(fig.data[0].y)==pytest.approx([0.2, 0.07])
+    assert list(fig.data[0].text)==[f"{float(portfolio.ter_cost_per_year_by_ticker[ticker]):.2f}/year" for ticker in ['FUNDBUSD', 'FUNDAUSD']]
+    assert f"{portfolio.weighted_ter:.3f}%" in fig.layout.title.text
+
+
+def test_ter_plot_cost_matches_the_ter_cost_column(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_ter_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ter_plot(kind=Plot.TER_PLOT_KIND_COST)
+    fig, _=captured_figures[-1]
+    assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TER_COST_COLUMN].astype(float).tolist())
+
+
+def test_ter_plot_cost_without_a_stock_source_is_flat_zero(captured_figures):
+    portfolio=stub_portfolio([0, 1000, 1000], [0]*3, [0]*3)
+    portfolio.TER_COST_COLUMN=Portfolio.TER_COST_COLUMN
+    Plot(portfolio).ter_plot(kind=Plot.TER_PLOT_KIND_COST)
+    fig, _=captured_figures[-1]
+    assert list(fig.data[0].y)==[0.0, 0.0, 0.0]
+
+
+def test_ter_plot_rejects_unknown_kind(portfolio):
+    with pytest.raises(ValueError, match="Unknown ter_plot kind"):
+        Plot(portfolio).ter_plot(kind='nonsense')
+
+
 def test_drawdown_plot_rejects_unknown_method(portfolio):
     plot=Plot(portfolio)
     with pytest.raises(ValueError, match="Unknown drawdown_plot method"):

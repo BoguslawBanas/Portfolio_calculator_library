@@ -54,6 +54,9 @@ class Plot:
     DRAWDOWN_PLOT_METHOD_TWR='twr'
     DRAWDOWN_PLOT_METHOD_VALUE='value'
 
+    TER_PLOT_KIND_TICKER='ticker'
+    TER_PLOT_KIND_COST='cost'
+
     def __init__(self, portfolio: Portfolio):
         """portfolio: a constructed Portfolio. Methods reading portfolio.portfolio (money_plot,
         performance_plot, benchmark_comparison_plot, period_return_bar_plot) need
@@ -352,6 +355,38 @@ class Plot:
             go.Bar(x=periodic_dividends.index, y=periodic_dividends, marker_color=CATEGORICAL_COLORS[0])
         ])
         fig.update_layout(xaxis_title="Time", yaxis_title="Dividend income")
+        fig.update_yaxes(showgrid=True)
+        self._render(fig, path_to_save_fig)
+
+    def ter_plot(self, kind: str=TER_PLOT_KIND_TICKER, path_to_save_fig: str=None):
+        """Fund fees (TER, from Portfolio's ter_json). Informational only - yfinance prices are
+        already net of fund fees, so every other chart already reflects them.
+        kind: 'ticker' (default) - one bar per fund with a nonzero TER, highest first, its TER %
+        as the bar and its estimated yearly cost on what's held today as the bar's label; the
+        title carries the portfolio's weighted_ter. Or 'cost' - estimated fees paid so far over
+        time (Ter_cost, cumulative), defaulting to 0 if absent (no Stock source).
+        Reads self.portfolio.data/ter_* attributes, so - like revenue_plot - it needs no prior
+        calculate_irr() call."""
+        if kind==self.TER_PLOT_KIND_TICKER:
+            funds=sorted(((ticker, ter) for ticker, ter in self.portfolio.ter_by_ticker.items() if ter>0), key=lambda pair: pair[1], reverse=True)
+            tickers=[ticker for ticker, _ in funds]
+            # ter_cost_per_year_by_ticker is Decimal - cast to float for the label.
+            yearly_costs=[float(self.portfolio.ter_cost_per_year_by_ticker.get(ticker, 0)) for ticker in tickers]
+            fig=go.Figure(data=[
+                go.Bar(x=tickers, y=[ter for _, ter in funds], text=[f"{cost:.2f}/year" for cost in yearly_costs], marker_color=CATEGORICAL_COLORS[0])
+            ])
+            fig.update_layout(xaxis_title="Ticker", yaxis_title="TER (% per year)", title=f"Weighted TER: {self.portfolio.weighted_ter:.3f}% of current value")
+        elif kind==self.TER_PLOT_KIND_COST:
+            dataframe=self.portfolio.data
+            # TER_COST_COLUMN is Decimal - cast to float for plotly, which doesn't render Decimal
+            # values.
+            cost=dataframe[self.portfolio.TER_COST_COLUMN].astype(float) if self.portfolio.TER_COST_COLUMN in dataframe else pd.Series(0.0, index=dataframe.index)
+            fig=go.Figure(data=[
+                go.Scatter(x=dataframe.index, y=cost, mode='lines', line=dict(color=CATEGORICAL_COLORS[0]))
+            ])
+            fig.update_layout(xaxis_title="Time", yaxis_title="Estimated fund fees paid (cumulative)")
+        else:
+            raise ValueError(f"Unknown ter_plot kind: {kind!r} (expected {self.TER_PLOT_KIND_TICKER!r} or {self.TER_PLOT_KIND_COST!r})")
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 

@@ -32,6 +32,7 @@ Fetches stock/ETF price history and turns a set of buy/sell/dividend transaction
 - dividends and dividend/sell tax tracked separately from price gains — the `dividend`/`dividend_tax` figures in the CSV are assumed to already be in that ticker's own native currency as reported by `yfinance` (the same one its buy/sell rows use), not necessarily the currency your broker actually paid the dividend in; convert it yourself first if the two differ
 - optional progress-bar hook, driven by `Portfolio` (see below)
 - optional `include_native_currency` — also computes each ticker's DataFrame in its own native currency (`self.native_data[ticker]`/`self.native_currency[ticker]`), isolating its own performance from FX movement against the target currency
+- optional `ter_json` — a JSON file of `{isin: TER}` (a fund's Total Expense Ratio, in % per year). Sets `ter_by_ticker`, `ter_cost_per_year_by_ticker`/`total_ter_cost_per_year` (current value × TER), and a daily `Ter_cost` column: estimated fees paid so far, each day adding that day's held value × TER / 365. Informational only — `yfinance` prices are already net of fund fees, so `Profit` already reflects them and nothing is subtracted. An ISIN not listed (e.g. a single stock) counts as 0%; a listed ISIN not held in that directory is ignored, so one file can cover several directories
 - an invalid/delisted ticker raises `ValueError` at construction time instead of silently continuing — `yfinance` returns an empty (not an error) result for one, which would otherwise `ffill()` into a `Close` column of all-`NaN`
 - splitting the raw multi-ticker transactions dataframe by ticker is a single `groupby` pass, not `iterrows()`/`pd.concat` once per row — the latter is O(n²) in transaction count (each `concat` copies the whole growing per-ticker frame), the biggest single cost for a portfolio with many transactions once price history is cached
 - each ticker's lifetime invested total is computed once, inside the same pass that builds its DataFrame — not a second `Currency`/FX fetch and a second summation pass over the same rows beforehand
@@ -97,6 +98,7 @@ Combines one or more `Stock`/`PolishRetailBonds`/`Commodity`/`Crypto`/`BankAccou
 - optional `max_workers` (default 4) — passed through to every `Stock`/`Commodity`/`Crypto` source, each fetching its own tickers/symbols on a bounded thread pool instead of one at a time (see `concurrency_library.Concurrency` above); `max_workers=1` restores the old, fully sequential behavior
 - `sources_by_directory` — each constructed source instance, keyed by its own directory, kept around (unlike every `distribution_by_directory*` dict above, a single lifetime/current total) so `Plot.allocation_over_time_plot` can read each source's own daily DataFrame
 - `calculate_irr()` — incremental Newton's-method internal rate of return (money-weighted): how *your own money* did, the timing of your deposits and withdrawals included. Stored as the cumulative return since the start (`Irr`, %), not an annual rate
+- optional `ter_json` — passed through to every `Stock` source (see `Stock` above). Adds the merged `ter_by_ticker`/`ter_cost_per_year_by_ticker`/`total_ter_cost_per_year`, a `Ter_cost` column (absent without a `Stock` source), and `weighted_ter`: yearly fund fees as a % of the whole portfolio's current value — bonds, bank accounts, single stocks and other non-fund holdings count at 0%
 - `Twr` column — time-weighted return (cumulative %, since the start), set on `self.data` at construction (no `calculate_irr()` needed): how *the investments* did, regardless of when money went in or out — the usual basis for comparing against an index or a fund. Each day's return is that day's change in `Profit` divided by the market value held the day before plus any money added that day; deposits, withdrawals, sells and maturities never count as gains or losses. A `Twr` clearly above `Irr` means your contribution timing cost you money
 - `simulate_benchmark(symbol, asset_type='stock', ...)` — "what if this same money had gone into `symbol` (e.g. `SPY`, or `'gold'`/`'bitcoin'` with `asset_type='commodities'`/`'crypto'`) instead" — builds a `Benchmark` (see below) from this portfolio's own day-by-day cash contributions, so its IRR is directly comparable to this portfolio's own, cash-flow timing and all, not just a lump-sum-on-day-one comparison. `asset_type='stock'` (the default) takes `symbol` as a raw `yfinance` ticker directly; `'commodities'`/`'crypto'` instead resolve a friendly name through `Commodity.TICKERS`/`Crypto.TICKERS` (optionally extended via `tickers_json`), the same way a real commodities/crypto source would. `symbol` can also be a dict `{symbol: percent}` (percents positive, summing to 100) to split every buy across several assets, e.g. `{'SPY': 60, 'gold': 40}`; `asset_type` then applies to all of them, or is a dict `{symbol: asset_type}` for a mixed basket (an omitted symbol is `'stock'`), and `currency` likewise takes a string or a per-symbol dict
 - `calculate_money_earned_between_dates()` / `calculate_money_earned_between_dates_column()` — profit over a rolling date window
@@ -143,6 +145,7 @@ Charts for a constructed `Portfolio`, built entirely on `plotly`:
 - `cashflow_plot` — net contributions/withdrawals per resample period, as bars colored by sign
 - `realized_vs_unrealized_profit_plot` — `Profit` split into its realized and unrealized (incl. dividends) components, as a stacked area
 - `dividend_income_plot` — dividends actually received per resample period, as bars, distinct from `revenue_plot`'s cumulative dividend line
+- `ter_plot(kind='ticker')` — fund fees from `ter_json`: `kind='ticker'` shows each fund's TER as a bar (highest first, labeled with its estimated yearly cost, the portfolio's weighted TER in the title); `kind='cost'` shows estimated fees paid so far over time
 - `period_return_bar_plot` — rolling daily return, colored by sign
 - `rolling_return_plot` — rolling annualized return (%) over a trailing window, as a line - a window's profit gain over money invested at the window's start, scaled to a year
 - `allocation_plot` — portfolio allocation by ticker, by source directory, or by native currency (FX exposure), as a pie or bar chart, by amount invested, current market value, or revenue
@@ -325,7 +328,9 @@ sources = {
 # the day, so re-running later today skips both the yfinance calls and the recomputation.
 # force_refresh=True ignores the cache for this one run and refreshes it with fresh data —
 # a one-off cold start, e.g. Portfolio(sources, ..., cache_dir=".portfolio_cache", force_refresh=True).
-portfolio = Portfolio(sources, tickers_json="tickers.json", currency_to="usd", cache_dir=".portfolio_cache")
+# ter.json (optional) maps a fund's ISIN to its TER in % per year, e.g. {"US78462F1030": 0.0945};
+# unlisted ISINs (single stocks) count as 0%.
+portfolio = Portfolio(sources, tickers_json="tickers.json", currency_to="usd", cache_dir=".portfolio_cache", ter_json="ter.json")
 
 # To wipe the cache entirely (e.g. to reclaim space from stale/orphaned entries) instead of
 # forcing a single refresh:
@@ -341,6 +346,10 @@ print(portfolio.distribution_by_ticker_currently_invested)  # allocation by amou
 print(portfolio.distribution_by_ticker_current_value)       # allocation by current market value
 print(portfolio.distribution_by_ticker_revenue)              # allocation by share of total gains
 print(portfolio.distribution_by_ticker_total_value)         # allocation by Money_invested + Profit
+
+# Fund fees (from ter_json): already reflected in prices, reported for information only.
+print(f"Weighted TER: {portfolio.weighted_ter:.3f}%")
+print(f"Estimated fund fees per year: {portfolio.total_ter_cost_per_year:.2f}")
 
 # distribution_by_currency/_current_value/_revenue: same three allocations, but grouped by each
 # position's own NATIVE currency (e.g. {"usd": 60.0, "eur": 25.0, "PLN": 15.0}) instead of by

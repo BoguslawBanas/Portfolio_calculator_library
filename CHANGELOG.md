@@ -14,6 +14,12 @@ or file layout.
   `calculate_irr()` call is needed. Unlike the money-weighted `Irr`, it ignores when money went
   in or out, so it measures how the investments did rather than how the investor's own money
   did. A `Benchmark`'s `Twr` is exactly its ticker's/basket's own total return.
+- TER (Total Expense Ratio) reporting: an optional `ter_json` (`{isin: TER % per year}`) on
+  `Stock` and `Portfolio` (a new last argument, so existing calls are unaffected). Adds
+  `ter_by_ticker`, `ter_cost_per_year_by_ticker`, `total_ter_cost_per_year`, a daily `Ter_cost`
+  column (estimated fees paid so far), and `Portfolio.weighted_ter` (yearly fees as a % of the
+  whole portfolio's current value), plus `Plot.ter_plot(kind='ticker'|'cost')`. Informational
+  only - yfinance prices are already net of fund fees, so nothing is subtracted from `Profit`.
 - `metric='irr'|'twr'` on `Plot.performance_plot` and `Plot.benchmark_comparison_plot`
   (default `'irr'`, unchanged behavior). `metric` is a new argument before `path_to_save_fig`,
   so a call passing `path_to_save_fig` positionally must now pass it by keyword.
