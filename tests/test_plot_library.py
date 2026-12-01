@@ -850,3 +850,93 @@ def test_allocation_over_time_plot_rejects_unknown_kind(portfolio):
     plot=Plot(portfolio)
     with pytest.raises(ValueError, match="Unknown allocation_over_time_plot kind"):
         plot.allocation_over_time_plot(kind='nonsense')
+
+
+def build_price_portfolio(make_source_dir, make_tickers_json, tickers=None, buys=None):
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': buys or "date,isin,amount_of_units,price_of_unit,fee\n"
+                           "2024-01-15,US0000000001,10,98.5,0.01\n"
+                           "2024-02-10,US0000000001,5,101.25,0.0\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n"
+                    "2024-03-01,US0000000001,4,120.0\n",
+    })
+    tickers_json=make_tickers_json(tickers or {"US0000000001": "FAKEUSD"})
+    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+
+
+def test_ticker_price_plot_draws_the_price_line_and_marks_buys_and_sells(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('FAKEUSD')
+    fig, path=captured_figures[-1]
+    price, buys, sells=fig.data
+
+    assert path is None
+    assert [trace.name for trace in fig.data]==['Price', 'Buy', 'Sell']
+    assert price.x[0]==pd.Timestamp('2024-01-15')  # from the first recorded trade
+    assert pd.Timestamp(price.x[-1]).date()==pd.Timestamp.today().date()
+    assert list(price.y[:3])==pytest.approx([99.5, 102.09, 100.61], abs=0.01)  # FakeTicker's deterministic closes
+    # Each trade sits at the price recorded in the CSV, not at that day's close.
+    assert list(buys.x)==[pd.Timestamp('2024-01-15'), pd.Timestamp('2024-02-10')]
+    assert list(buys.y)==[98.5, 101.25]
+    assert list(sells.x)==[pd.Timestamp('2024-03-01')]
+    assert list(sells.y)==[120.0]
+    assert buys.marker.symbol=='triangle-up' and buys.marker.color==COLOR_GOOD
+    assert sells.marker.symbol=='triangle-down' and sells.marker.color==COLOR_CRITICAL
+    assert list(buys.hovertext)==["10 units @ 98.50, fee 1.00%", "5 units @ 101.25, fee 0.00%"]
+    assert list(sells.hovertext)==["4 units @ 120.00"]  # no fee on a sell
+    assert 'FAKEUSD' in fig.layout.title.text
+    assert fig.layout.yaxis.title.text=="Price (USD)"
+
+
+def test_ticker_price_plot_accepts_the_isin_too(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ticker_price_plot('US0000000001')
+    fig, _=captured_figures[-1]
+    assert 'FAKEUSD' in fig.layout.title.text
+    assert len(fig.data[1].x)==2
+
+
+def test_ticker_price_plot_labels_the_axis_with_the_tickers_own_currency(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(
+        make_source_dir, make_tickers_json, tickers={"DE0000000002": "FAKEEUR"},
+        buys="date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,DE0000000002,3,40.0,0.0\n",
+    )
+    # Portfolio is in USD, but prices/markers stay in the ticker's own EUR.
+    Plot(portfolio).ticker_price_plot('DE0000000002')
+    fig, _=captured_figures[-1]
+    assert fig.layout.yaxis.title.text=="Price (EUR)"
+
+
+def test_ticker_price_plot_without_sells_has_an_empty_sell_trace(make_source_dir, make_tickers_json, captured_figures):
+    stock_dir=make_source_dir('buyonly', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,98.5,0.0\n"})
+    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+    Plot(portfolio).ticker_price_plot('FAKEUSD')
+    fig, _=captured_figures[-1]
+
+    assert len(fig.data[1].x)==1
+    assert len(fig.data[2].x)==0
+
+
+def test_ticker_price_plot_fetches_from_the_first_trade_not_the_portfolios_start(make_source_dir, make_tickers_json, captured_figures, mock_yfinance):
+    stock_dir=make_source_dir('stocks', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                                                    "2024-01-15,US0000000001,10,100.0,0.0\n"
+                                                    "2024-05-15,US0000000002,2,100.0,0.0\n"})
+    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "LATERUSD"}), currency_to='usd')
+    Plot(portfolio).ticker_price_plot('LATERUSD')
+    fig, _=captured_figures[-1]
+    assert fig.data[0].x[0]==pd.Timestamp('2024-05-15')
+
+
+def test_ticker_price_plot_unknown_stock_raises_value_error_listing_the_valid_ones(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    with pytest.raises(ValueError, match=r"Unknown stock 'MSFT'.*FAKEUSD"):
+        Plot(portfolio).ticker_price_plot('MSFT')
+    assert captured_figures==[]
+
+
+def test_ticker_price_plot_empty_price_history_raises_value_error(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
+    with mock.patch('Portfolio_calculator_library.plot_library.PriceSource.fetch_history', return_value=pd.DataFrame()):
+        with pytest.raises(ValueError, match="no price history for ticker 'FAKEUSD'"):
+            Plot(portfolio).ticker_price_plot('FAKEUSD')
+    assert captured_figures==[]

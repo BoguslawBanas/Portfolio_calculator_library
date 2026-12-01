@@ -5,6 +5,7 @@ the integration layer on top of the individual Stock/Bonds/Commodity/Crypto suit
 
 from datetime import date, timedelta
 
+import pandas as pd
 import pytest
 
 from Portfolio_calculator_library import Portfolio
@@ -550,3 +551,76 @@ def test_simulate_benchmark_rejects_bad_weights(make_source_dir, make_tickers_js
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
     with pytest.raises(ValueError, match="sum to 100"):
         portfolio.simulate_benchmark({'FAKEUSD': 50, 'FAKEUSD2': 30})
+
+
+def build_two_ticker_portfolio(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                   "2024-01-15,US0000000001,10,100.0,0.0\n"
+                   "2024-01-20,DE0000000002,5,50.0,0.0\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n"
+                    "2024-03-01,DE0000000002,5,60.0\n",
+    })
+    tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "DE0000000002": "FAKEEUR", "US9999999999": "NOTHELDUSD"})
+    return stock_dir, Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+
+
+def test_holdings_lists_every_stock_with_isin_ticker_currency_and_amounts(make_source_dir, make_tickers_json):
+    stock_dir, portfolio=build_two_ticker_portfolio(make_source_dir, make_tickers_json)
+    holdings=portfolio.holdings()
+
+    assert list(holdings.columns)==['isin', 'ticker', 'currency', 'directory', 'currently_invested', 'current_value']
+    assert list(holdings['isin'])==["US0000000001", "DE0000000002"]  # NOTHELDUSD isn't in any CSV
+    assert list(holdings['ticker'])==["FAKEUSD", "FAKEEUR"]
+    assert list(holdings['currency'])==["USD", "EUR"]  # each one's own native currency, uppercased
+    assert list(holdings['directory'])==[stock_dir, stock_dir]
+    held, sold=holdings.iloc[0], holdings.iloc[1]
+    assert held['currently_invested']>0 and held['current_value']>0
+    assert sold['currently_invested']==0 and sold['current_value']==0  # fully sold
+    assert held['current_value']==portfolio.total_current_value
+
+
+def test_holdings_has_a_row_per_directory_when_a_stock_is_held_in_two(make_source_dir, make_tickers_json):
+    dir_a=make_source_dir('broker_a', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,5,100.0,0.0\n"})
+    dir_b=make_source_dir('broker_b', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-20,US0000000001,3,100.0,0.0\n"})
+    portfolio=Portfolio({dir_a: 'stock', dir_b: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+    holdings=portfolio.holdings()
+
+    assert list(holdings['directory'])==[dir_a, dir_b]
+    assert list(holdings['ticker'])==["FAKEUSD", "FAKEUSD"]
+    assert holdings['current_value'].sum()==portfolio.total_current_value
+    assert portfolio.ticker_by_isin=={"US0000000001": "FAKEUSD"}  # one entry, however many directories
+
+
+def test_holdings_without_a_stock_source_is_empty_but_keeps_its_columns(make_source_dir):
+    deposits=make_source_dir('bank', {'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n2024-01-01,main,1000.0,fixed,5.0,1,0.0\n"})
+    portfolio=Portfolio({deposits: 'bank_account'}, currency_to='usd')
+
+    assert portfolio.ticker_by_isin=={}
+    holdings=portfolio.holdings()
+    assert holdings.empty
+    assert list(holdings.columns)==['isin', 'ticker', 'currency', 'directory', 'currently_invested', 'current_value']
+
+
+def test_stock_ticker_resolves_an_isin_or_a_ticker_and_rejects_anything_else(make_source_dir, make_tickers_json):
+    _, portfolio=build_two_ticker_portfolio(make_source_dir, make_tickers_json)
+
+    assert portfolio.stock_ticker("US0000000001")=="FAKEUSD"
+    assert portfolio.stock_ticker("FAKEUSD")=="FAKEUSD"
+    with pytest.raises(ValueError, match=r"Unknown stock 'MISSING'.*US0000000001 \(FAKEUSD\)"):
+        portfolio.stock_ticker("MISSING")
+
+
+def test_stock_transactions_merges_every_directory_holding_the_stock_by_date(make_source_dir, make_tickers_json):
+    dir_a=make_source_dir('broker_a', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-02-01,US0000000001,5,100.0,0.0\n"})
+    dir_b=make_source_dir('broker_b', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,3,90.0,0.0\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n2024-03-01,US0000000001,1,110.0\n",
+    })
+    portfolio=Portfolio({dir_a: 'stock', dir_b: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+
+    for name in ("US0000000001", "FAKEUSD"):
+        transactions=portfolio.stock_transactions(name)
+        assert list(transactions.index)==[pd.Timestamp('2024-01-15'), pd.Timestamp('2024-02-01'), pd.Timestamp('2024-03-01')]
+        assert list(transactions['state'])==['buy', 'buy', 'sell']
+        assert list(transactions['price_of_unit'])==[90.0, 100.0, 110.0]

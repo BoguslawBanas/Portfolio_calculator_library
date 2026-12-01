@@ -33,6 +33,7 @@ Fetches stock/ETF price history and turns a set of buy/sell/dividend transaction
 - optional progress-bar hook, driven by `Portfolio` (see below)
 - optional `include_native_currency` — also computes each ticker's DataFrame in its own native currency (`self.native_data[ticker]`/`self.native_currency[ticker]`), isolating its own performance from FX movement against the target currency
 - optional `ter_json` — a JSON file of `{isin: TER}` (a fund's Total Expense Ratio, in % per year). Sets `ter_by_ticker`, `ter_cost_per_year_by_ticker`/`total_ter_cost_per_year` (current value × TER), and a daily `Ter_cost` column: estimated fees paid so far, each day adding that day's held value × TER / 365. Informational only — `yfinance` prices are already net of fund fees, so `Profit` already reflects them and nothing is subtracted. An ISIN not listed (e.g. a single stock) counts as 0%; a listed ISIN not held in that directory is ignored, so one file can cover several directories
+- `ticker_by_isin` — `{isin: ticker}` for the ISINs in that directory's CSVs (taken from `tickers_json`); `currently_invested_by_ticker`/`current_value_by_ticker` — the absolute Decimal amounts behind the `distribution_by_ticker_*` percentages (0 once a position is fully sold); `transactions(ticker)` — that ticker's recorded buys/sells (date index, `state`, `amount_of_units`, `price_of_unit`, `fee`), native currency, as written in the CSVs
 - an invalid/delisted ticker raises `ValueError` at construction time instead of silently continuing — `yfinance` returns an empty (not an error) result for one, which would otherwise `ffill()` into a `Close` column of all-`NaN`
 - splitting the raw multi-ticker transactions dataframe by ticker is a single `groupby` pass, not `iterrows()`/`pd.concat` once per row — the latter is O(n²) in transaction count (each `concat` copies the whole growing per-ticker frame), the biggest single cost for a portfolio with many transactions once price history is cached
 - each ticker's lifetime invested total is computed once, inside the same pass that builds its DataFrame — not a second `Currency`/FX fetch and a second summation pass over the same rows beforehand
@@ -97,6 +98,7 @@ Combines one or more `Stock`/`PolishRetailBonds`/`Commodity`/`Crypto`/`BankAccou
 - shows a `tqdm` progress bar while fetching, sized to the actual number of tickers/bond directories up front
 - optional `max_workers` (default 4) — passed through to every `Stock`/`Commodity`/`Crypto` source, each fetching its own tickers/symbols on a bounded thread pool instead of one at a time (see `concurrency_library.Concurrency` above); `max_workers=1` restores the old, fully sequential behavior
 - `sources_by_directory` — each constructed source instance, keyed by its own directory, kept around (unlike every `distribution_by_directory*` dict above, a single lifetime/current total) so `Plot.allocation_over_time_plot` can read each source's own daily DataFrame
+- `ticker_by_isin`/`holdings()` — the list of stocks/ETFs in the portfolio. `ticker_by_isin` is `{isin: ticker}` across every `Stock` source; `holdings()` returns a DataFrame with one row per (source directory, ISIN): `isin`, `ticker`, `currency` (the ticker's own native currency), `directory`, `currently_invested` and `current_value` (Decimal, in `currency_to`; both 0 for a fully sold position). Empty without a `Stock` source — only stocks/ETFs have ISINs, so commodities, crypto, bonds and bank accounts aren't listed. `stock_ticker(name)` resolves an ISIN or ticker to its ticker (`ValueError` listing the valid ones otherwise); `stock_transactions(name)` returns that stock's recorded buys/sells across every directory holding it
 - `calculate_irr()` — incremental Newton's-method internal rate of return (money-weighted): how *your own money* did, the timing of your deposits and withdrawals included. Stored as the cumulative return since the start (`Irr`, %), not an annual rate
 - optional `ter_json` — passed through to every `Stock` source (see `Stock` above). Adds the merged `ter_by_ticker`/`ter_cost_per_year_by_ticker`/`total_ter_cost_per_year`, a `Ter_cost` column (absent without a `Stock` source), and `weighted_ter`: yearly fund fees as a % of the whole portfolio's current value — bonds, bank accounts, single stocks and other non-fund holdings count at 0%
 - `Twr` column — time-weighted return (cumulative %, since the start), set on `self.data` at construction (no `calculate_irr()` needed): how *the investments* did, regardless of when money went in or out — the usual basis for comparing against an index or a fund. Each day's return is that day's change in `Profit` divided by the market value held the day before plus any money added that day; deposits, withdrawals, sells and maturities never count as gains or losses. A `Twr` clearly above `Irr` means your contribution timing cost you money
@@ -145,6 +147,7 @@ Charts for a constructed `Portfolio`, built entirely on `plotly`:
 - `cashflow_plot` — net contributions/withdrawals per resample period, as bars colored by sign
 - `realized_vs_unrealized_profit_plot` — `Profit` split into its realized and unrealized (incl. dividends) components, as a stacked area
 - `dividend_income_plot` — dividends actually received per resample period, as bars, distinct from `revenue_plot`'s cumulative dividend line
+- `ticker_price_plot(ticker)` — one stock/ETF's daily closing price from its first recorded trade to today, with every buy (green up-triangle) and sell (red down-triangle) marked on it at the price it was recorded at (hover shows units, price and a buy's fee). `ticker` is the ticker or ISIN (see `Portfolio.holdings()`). Native currency throughout — the line is the price `yfinance` quotes, the markers use `price_of_unit` as written in the CSV. The price history is fetched when the chart is drawn, since `Portfolio` doesn't keep it
 - `ter_plot(kind='ticker')` — fund fees from `ter_json`: `kind='ticker'` shows each fund's TER as a bar (highest first, labeled with its estimated yearly cost, the portfolio's weighted TER in the title); `kind='cost'` shows estimated fees paid so far over time
 - `period_return_bar_plot` — rolling daily return, colored by sign
 - `rolling_return_plot` — rolling annualized return (%) over a trailing window, as a line - a window's profit gain over money invested at the window's start, scaled to a year
@@ -347,6 +350,9 @@ print(portfolio.distribution_by_ticker_current_value)       # allocation by curr
 print(portfolio.distribution_by_ticker_revenue)              # allocation by share of total gains
 print(portfolio.distribution_by_ticker_total_value)         # allocation by Money_invested + Profit
 
+# Every stock/ETF in the portfolio (one row per source directory and ISIN).
+print(portfolio.holdings())
+
 # Fund fees (from ter_json): already reflected in prices, reported for information only.
 print(f"Weighted TER: {portfolio.weighted_ter:.3f}%")
 print(f"Estimated fund fees per year: {portfolio.total_ter_cost_per_year:.2f}")
@@ -372,6 +378,7 @@ plot.revenue_plot(include_dividends=False)
 plot.allocation_plot(by="ticker", kind="pie", metric="current_value")
 plot.allocation_plot(by="ticker", kind="histogram", metric="revenue")
 plot.allocation_comparison_plot(by="ticker")
+plot.ticker_price_plot("US0000000001")  # a stock's price with its buys/sells marked (ISIN or ticker)
 
 # "What if this same money had gone into SPY instead" - simulate_benchmark reuses this
 # portfolio's own day-by-day contributions (from Money_invested), so the two IRRs are

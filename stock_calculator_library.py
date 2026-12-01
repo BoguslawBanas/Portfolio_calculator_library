@@ -86,7 +86,12 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         0% TER; a listed ISIN that isn't in this directory's CSVs is ignored, so one file can
         cover several directories. Each value must be a number in [0, 100), or ValueError.
         Sets ter_by_ticker/ter_cost_per_year_by_ticker/total_ter_cost_per_year and
-        TER_COST_COLUMN - informational only, see TER_COST_COLUMN."""
+        TER_COST_COLUMN - informational only, see TER_COST_COLUMN.
+
+        Also sets ticker_by_isin ({isin: ticker} for the ISINs in this directory's CSVs, taken
+        from tickers_json) and currently_invested_by_ticker/current_value_by_ticker (Decimal
+        money in currency_to, the absolute amounts behind the distribution_by_ticker_* percentages).
+        transactions(ticker) returns one ticker's recorded buys/sells."""
         self.total_money_invested=Decimal('0')
         # Unlike total_money_invested (lifetime gross, never reduced by a sell), this is what's
         # still held today - a separate, independent computation.
@@ -113,6 +118,10 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         self.dataframe=self._load_sources(directory_path)
         ticker_by_isin=pd.read_json(tickers_json, typ='series').to_dict()
         ter_by_ticker={ticker_by_isin[isin]: ter for isin, ter in ter_by_isin.items() if isin in ticker_by_isin}
+        # The mapping line below overwrites the ISIN column with the ticker, so this is the only
+        # place the ISIN->ticker pairs of what's actually in this directory survive.
+        isins_in_directory=set(self.dataframe[self.CSV_TICKER_COLUMN])
+        self.ticker_by_isin={isin: ticker for isin, ticker in ticker_by_isin.items() if isin in isins_in_directory}
         self.dataframe[self.CSV_TICKER_COLUMN]=self.dataframe[self.CSV_TICKER_COLUMN].map(ticker_by_isin)
         self._cache_dir=cache_dir
 
@@ -126,6 +135,10 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         current_value_by_ticker=dict()
         revenue_by_ticker=dict()
         computed_by_ticker=dict()
+        # Kept (as Decimal money, in currency_to) for Portfolio.holdings; the distribution_by_*
+        # attributes below hold only these as percentages.
+        self.currently_invested_by_ticker=currently_invested_by_ticker
+        self.current_value_by_ticker=current_value_by_ticker
 
         if currency_cache is not None:
             # Pre-warm each needed currency pair sequentially, before any concurrent ticker fetch
@@ -223,6 +236,17 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         self._set_capital_invested(computed_by_ticker)
 
         self.data=self.merge(dataframes_2)
+
+    def transactions(self, ticker: str) -> pd.DataFrame:
+        """The buy/sell rows recorded for one ticker, as written in the CSVs (native currency,
+        price_of_unit as recorded - not converted): a DatetimeIndex sorted by date, and columns
+        state ('buy'/'sell'), amount_of_units, price_of_unit, fee (NaN where the row has none,
+        e.g. every sell). Empty when the ticker has no buy/sell rows here. Used by
+        Plot.ticker_price_plot to mark each trade on the price line."""
+        columns=[self.SOURCE_TYPE_COLUMN, self.CSV_AMOUNT_OF_UNITS_COLUMN, self.CSV_PRICE_OF_UNIT_COLUMN, self.CSV_FEE_COLUMN]
+        rows=self.dataframe[(self.dataframe[self.CSV_TICKER_COLUMN]==ticker) & self.dataframe[self.SOURCE_TYPE_COLUMN].isin(['buy', 'sell'])]
+        dates=pd.to_datetime(rows[self.CSV_DATE_COLUMN], format='%Y-%m-%d')
+        return rows.set_index(dates).reindex(columns=columns).sort_index(kind='stable')
 
     @staticmethod
     def _load_ter(ter_json: str=None) -> dict:

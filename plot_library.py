@@ -5,9 +5,11 @@ missing. Plotly only (not matplotlib), so every chart type - including candlesti
 library.
 """
 
+from datetime import datetime
 import pandas as pd
 import plotly.graph_objects as go
 from .portfolio_calculator_library import Portfolio
+from .price_source_library import PriceSource
 
 # Colorblind-safe categorical palette (fixed order, never cycled/generated).
 CATEGORICAL_COLORS=['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948']
@@ -56,6 +58,9 @@ class Plot:
 
     TER_PLOT_KIND_TICKER='ticker'
     TER_PLOT_KIND_COST='cost'
+
+    # yfinance's daily closing-price column, as ticker_price_plot reads it.
+    PRICE_COLUMN='Close'
 
     def __init__(self, portfolio: Portfolio):
         """portfolio: a constructed Portfolio. Methods reading portfolio.portfolio (money_plot,
@@ -387,6 +392,48 @@ class Plot:
             fig.update_layout(xaxis_title="Time", yaxis_title="Estimated fund fees paid (cumulative)")
         else:
             raise ValueError(f"Unknown ter_plot kind: {kind!r} (expected {self.TER_PLOT_KIND_TICKER!r} or {self.TER_PLOT_KIND_COST!r})")
+        fig.update_yaxes(showgrid=True)
+        self._render(fig, path_to_save_fig)
+
+    def ticker_price_plot(self, ticker: str, path_to_save_fig: str=None):
+        """One stock/ETF's daily closing price, from its first recorded buy/sell to today, with
+        every buy (green up-triangle) and sell (red down-triangle) marked on it at the price it
+        was recorded at - hover shows the units, price and (for a buy) fee.
+        ticker: the stock/ETF's ticker or ISIN (see Portfolio.holdings); ValueError, listing the
+        valid ones, if it's neither. Native currency throughout: the line is the price yfinance
+        quotes it in, and the markers use price_of_unit as written in the CSV.
+        Fetches the price history at call time (through PriceSource) - Portfolio doesn't keep it,
+        only the Profit/Money_invested columns derived from it. Reads no portfolio.data, so it
+        needs no prior calculate_irr() call."""
+        ticker=self.portfolio.stock_ticker(ticker)
+        transactions=self.portfolio.stock_transactions(ticker)
+        if transactions.empty:
+            raise ValueError(f"{ticker!r} has no buy/sell transactions to mark on its price.")
+        holdings=self.portfolio.holdings()
+        currency=holdings.loc[holdings[self.portfolio.HOLDINGS_TICKER_COLUMN]==ticker, self.portfolio.HOLDINGS_CURRENCY_COLUMN].iloc[0]
+
+        start=transactions.index.min()
+        prices=PriceSource.fetch_history(ticker, start=start, end=datetime.today(), repair=True, actions=False)
+        if prices.empty:
+            raise ValueError(f"yfinance returned no price history for ticker {ticker!r} (requested {start.date()} to today).")
+        prices.index=prices.index.tz_localize(None).normalize()
+
+        fig=go.Figure(data=[
+            go.Scatter(x=prices.index, y=prices[self.PRICE_COLUMN], mode='lines', name='Price', line=dict(color=CATEGORICAL_COLORS[0]))
+        ])
+        for state, name, symbol, color in (('buy', 'Buy', 'triangle-up', COLOR_GOOD), ('sell', 'Sell', 'triangle-down', COLOR_CRITICAL)):
+            trades=transactions[transactions['state']==state]
+            hover=list()
+            for _, trade in trades.iterrows():
+                text=f"{trade['amount_of_units']:g} units @ {trade['price_of_unit']:.2f}"
+                if pd.notna(trade['fee']):
+                    text+=f", fee {trade['fee']:.2%}"
+                hover.append(text)
+            fig.add_trace(go.Scatter(
+                x=trades.index, y=trades['price_of_unit'], mode='markers', name=name, hovertext=hover, hoverinfo='x+text',
+                marker=dict(symbol=symbol, size=11, color=color, line=dict(width=1, color='white'))
+            ))
+        fig.update_layout(xaxis_title="Time", yaxis_title=f"Price ({currency})", title=f"{ticker} price with buys and sells")
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
