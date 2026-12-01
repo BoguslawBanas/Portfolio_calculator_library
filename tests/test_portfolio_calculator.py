@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import pytest
 
 from Portfolio_calculator_library import Portfolio
+from Portfolio_calculator_library.calculator_mixins import twr_percent
 
 
 def build_single_stock_portfolio(make_source_dir, make_tickers_json, currency_to='usd'):
@@ -20,6 +21,72 @@ def build_single_stock_portfolio(make_source_dir, make_tickers_json, currency_to
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
     return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to=currency_to)
+
+
+def test_twr_column_is_set_at_construction_from_held_market_value(make_source_dir, make_tickers_json):
+    portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
+    data=portfolio.data
+    twr=data[Portfolio.TWR_COLUMN]
+    # A rate, not money - float, and 0 on the prepended zero day.
+    assert twr.dtype==float
+    assert twr.iloc[0]==pytest.approx(0.0)
+    expected=twr_percent(
+        data[Portfolio.MONEY_INVESTED_COLUMN],
+        data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN],
+        data[Portfolio.PROFIT_COLUMN],
+    )
+    assert twr.tolist()==pytest.approx(expected.tolist())
+
+
+def test_twr_column_survives_calculate_irr_and_resample(make_source_dir, make_tickers_json):
+    portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
+    twr_last=portfolio.data[Portfolio.TWR_COLUMN].iloc[-1]
+    portfolio.calculate_irr()
+    assert portfolio.portfolio[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
+    resampled=portfolio.resample('ME')
+    assert resampled[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
+
+
+def test_ter_figures_merge_across_sources_and_weight_by_the_whole_portfolio(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                   "2024-01-15,IE0000000001,10,100.0,0.0\n"
+                   "2024-01-15,US0000000001,5,100.0,0.0\n",
+    })
+    start=date.today()-timedelta(days=200)
+    bonds_dir=make_source_dir('bonds', {
+        'buy.csv': "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+                   f"{start.isoformat()},TOS0327,10,0.0,6.0,False\n",
+        'interest_rate.csv': "date,rate\n01-2020,5.0\n",
+        'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
+    })
+    tickers_json=make_tickers_json({"IE0000000001": "FUNDUSD", "US0000000001": "FAKEUSD"})
+    ter_json=make_tickers_json({"IE0000000001": 0.2}, filename='ter.json')
+    portfolio=Portfolio({stock_dir: 'stock', bonds_dir: 'bonds'}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
+    stock=portfolio.sources_by_directory[stock_dir]
+
+    assert portfolio.ter_by_ticker=={'FUNDUSD': 0.2, 'FAKEUSD': 0.0}
+    assert portfolio.ter_cost_per_year_by_ticker==stock.ter_cost_per_year_by_ticker
+    assert portfolio.total_ter_cost_per_year==stock.total_ter_cost_per_year
+    # Weighted over the whole portfolio - the bonds count at 0%, diluting it below the fund's own 0.2%.
+    assert portfolio.weighted_ter==pytest.approx(100.0*float(portfolio.total_ter_cost_per_year)/float(portfolio.total_current_value))
+    assert 0.0<portfolio.weighted_ter<0.2
+    # The Ter_cost column carries the stock source's figures through the merge.
+    assert float(portfolio.data[Portfolio.TER_COST_COLUMN].iloc[-1])==pytest.approx(float(stock.data[Portfolio.TER_COST_COLUMN].iloc[-1]))
+
+
+def test_ter_figures_without_a_stock_source_are_empty(make_source_dir):
+    start=date.today()-timedelta(days=200)
+    bonds_dir=make_source_dir('bonds', {
+        'buy.csv': "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+                   f"{start.isoformat()},TOS0327,10,0.0,6.0,False\n",
+        'interest_rate.csv': "date,rate\n01-2020,5.0\n",
+        'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
+    })
+    portfolio=Portfolio({bonds_dir: 'bonds'}, currency_to='PLN')
+    assert portfolio.ter_by_ticker=={}
+    assert portfolio.weighted_ter==0.0
+    assert Portfolio.TER_COST_COLUMN not in portfolio.data.columns
 
 
 def test_single_stock_source_totals_match_the_underlying_stock(make_source_dir, make_tickers_json):

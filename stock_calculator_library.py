@@ -37,8 +37,16 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
     PROFIT_WITHOUT_REALIZED_COLUMN='Profit_without_realized'
     # Excludes only dividends, keeping the unrealized component and REALIZED_PROFIT_COLUMN.
     PROFIT_EXCLUDING_DIVIDEND_COLUMN='Profit_excluding_dividends'
+    # Estimated fund fees paid so far (Decimal money, cumulative) - each day adds that day's held
+    # market value * TER/365 (see _ter_cost). Informational only: yfinance prices are already net
+    # of the fund's own fees, so Profit already reflects them - subtracting this would count the
+    # cost twice.
+    TER_COST_COLUMN='Ter_cost'
     UNITS_COLUMN='Units'
     CLOSE_COLUMN='Close'
+
+    # Days the annual TER is spread over in TER_COST_COLUMN (calendar days - the index is daily).
+    DAYS_PER_YEAR=365
 
     # --- Ingestion tag: synthesized while loading (from the CSV filename), not read from
     # inside a CSV cell — but consumed everywhere exactly like an input column. ---
@@ -54,7 +62,7 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
     CSV_DIVIDEND_COLUMN='dividend'
     CSV_DIVIDEND_TAX_COLUMN='dividend_tax'
 
-    def __init__(self, directory_path: str, tickers_json: str, currency_to: str, progress_callback: Callable[[], None]=None, cache_dir: str=None, force_refresh: bool=False, include_native_currency: bool=False, currency_cache: dict=None, max_workers: int=Concurrency.DEFAULT_MAX_WORKERS):
+    def __init__(self, directory_path: str, tickers_json: str, currency_to: str, progress_callback: Callable[[], None]=None, cache_dir: str=None, force_refresh: bool=False, include_native_currency: bool=False, currency_cache: dict=None, max_workers: int=Concurrency.DEFAULT_MAX_WORKERS, ter_json: str=None):
         """tickers_json: JSON file mapping each ISIN to its yfinance symbol ({isin: ticker}) -
         required here since Stock has no built-in ticker registry to fall back on. Each ticker's
         native currency is fetched from yfinance (see ticker_currency), not read from the file.
@@ -72,7 +80,13 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         get_cached_currency. None: every ticker fetches its own.
         max_workers: each ticker's price history is fetched on a bounded thread pool of this
         size (concurrency_library.Concurrency) instead of one at a time - 1 (or a single-ticker
-        source) falls back to a plain sequential loop, identical to before this existed."""
+        source) falls back to a plain sequential loop, identical to before this existed.
+        ter_json: optional JSON file mapping an ISIN to its fund's TER, in % per year ({isin:
+        0.07}) - same ISIN keys as tickers_json. An ISIN it doesn't list (e.g. a single stock) has
+        0% TER; a listed ISIN that isn't in this directory's CSVs is ignored, so one file can
+        cover several directories. Each value must be a number in [0, 100), or ValueError.
+        Sets ter_by_ticker/ter_cost_per_year_by_ticker/total_ter_cost_per_year and
+        TER_COST_COLUMN - informational only, see TER_COST_COLUMN."""
         self.total_money_invested=Decimal('0')
         # Unlike total_money_invested (lifetime gross, never reduced by a sell), this is what's
         # still held today - a separate, independent computation.
@@ -89,8 +103,17 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         self.currency_by_ticker=dict()
         self.native_data=dict()
         self.native_currency=dict()
+        # {ticker: TER %} for every ticker here (0.0 when ter_json doesn't list it), and the
+        # estimated yearly fees on what's held today - current value * TER.
+        self.ter_by_ticker=dict()
+        self.ter_cost_per_year_by_ticker=dict()
+        self.total_ter_cost_per_year=Decimal('0')
+        # Validated before any network work, like Portfolio's own source types.
+        ter_by_isin=self._load_ter(ter_json)
         self.dataframe=self._load_sources(directory_path)
-        self.dataframe[self.CSV_TICKER_COLUMN]=self.dataframe[self.CSV_TICKER_COLUMN].map(pd.read_json(tickers_json, typ='series').to_dict())
+        ticker_by_isin=pd.read_json(tickers_json, typ='series').to_dict()
+        ter_by_ticker={ticker_by_isin[isin]: ter for isin, ter in ter_by_isin.items() if isin in ticker_by_isin}
+        self.dataframe[self.CSV_TICKER_COLUMN]=self.dataframe[self.CSV_TICKER_COLUMN].map(ticker_by_isin)
         self._cache_dir=cache_dir
 
         dataframes=self._split_by_ticker(self.dataframe)
@@ -128,9 +151,10 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         def _fetch_one(df) -> tuple:
             # Runs on a worker thread (see Concurrency.run below) - calls ticker_currency/
             # _compute_data/get_cached_currency, but never writes to self, so several tickers can
-            # run this concurrently without racing on shared state. get_cached_currency's own currency_cache access is separately
-            # guarded by a lock (see currency_calculator_library) - each ticker's DiskCache reads/
-            # writes are already safe on their own, distinct (ticker/currency-keyed) files.
+            # run this concurrently without racing on shared state. get_cached_currency's own
+            # currency_cache access is separately guarded by a lock (see currency_calculator_
+            # library) - each ticker's DiskCache reads/writes are already safe on their own,
+            # distinct (ticker/currency-keyed) files.
             ticker=df[self.CSV_TICKER_COLUMN].iloc[0]
             ticker_currency=self.ticker_currency(df, self.CSV_TICKER_COLUMN)
             computed, total_buy_invested=self._compute_data(df, ticker_currency, currency_to, cache_dir, force_refresh, currency_cache)
@@ -149,6 +173,13 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         # sequential-looking code as before - only the fetches above it now overlap.
         for ticker, ticker_currency, computed, total_buy_invested, native_data, native_currency in Concurrency.run(dataframes, _fetch_one, max_workers=max_workers, progress_callback=progress_callback):
             self.currency_by_ticker[ticker]=ticker_currency
+            # Added here, after _compute_data, not inside it - so the disk-cached result doesn't
+            # depend on ter_json, and editing a TER needs no cache tag bump.
+            ter=ter_by_ticker.get(ticker, 0.0)
+            self.ter_by_ticker[ticker]=ter
+            computed[self.TER_COST_COLUMN]=self._ter_cost(computed, ter)
+            if native_data is not None and native_data is not computed:
+                native_data[self.TER_COST_COLUMN]=self._ter_cost(native_data, ter)
             dataframes_2.append(computed)
             computed_by_ticker[ticker]=computed
 
@@ -163,6 +194,9 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
             # Cost basis still held plus its unrealized gain.
             current_value_by_ticker[ticker]=computed[self.MONEY_INVESTED_COLUMN].iloc[-1]+computed[self.PROFIT_WITHOUT_DIVIDEND_COLUMN].iloc[-1]
             self.total_current_value+=current_value_by_ticker[ticker]
+
+            self.ter_cost_per_year_by_ticker[ticker]=to_money(float(current_value_by_ticker[ticker])*ter/100.0)
+            self.total_ter_cost_per_year+=self.ter_cost_per_year_by_ticker[ticker]
 
             # All-time gain (unrealized + dividends + realized), can be negative.
             revenue_by_ticker[ticker]=computed[self.PROFIT_COLUMN].iloc[-1]
@@ -189,6 +223,31 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         self._set_capital_invested(computed_by_ticker)
 
         self.data=self.merge(dataframes_2)
+
+    @staticmethod
+    def _load_ter(ter_json: str=None) -> dict:
+        """{isin: TER %} from ter_json, validated - {} when None. See __init__'s docstring."""
+        if ter_json is None:
+            return dict()
+        with open(ter_json, 'r') as f:
+            ter_by_isin=json.load(f)
+        if not isinstance(ter_by_isin, dict):
+            raise ValueError(f"ter_json must contain a JSON object of {{isin: TER %}}, got {type(ter_by_isin).__name__}.")
+        for isin, ter in ter_by_isin.items():
+            if isinstance(ter, bool) or not isinstance(ter, (int, float)):
+                raise ValueError(f"TER for {isin!r} must be a number (% per year), got {ter!r}.")
+            if not (0.0<=ter<100.0):
+                raise ValueError(f"TER for {isin!r} must be within [0, 100) % per year, got {ter!r}.")
+        return {isin: float(ter) for isin, ter in ter_by_isin.items()}
+
+    @classmethod
+    def _ter_cost(cls, dataframe: pd.DataFrame, ter: float) -> np.ndarray:
+        """TER_COST_COLUMN for one ticker's computed DataFrame: cumulative sum of each day's
+        held market value (Money_invested + Profit_without_dividends - 0 once sold) * TER/365.
+        Accumulated in float and cast to Decimal once, cumulatively - per-day costs are often
+        fractions of a cent, which rounding each day first would lose."""
+        market_value=dataframe[cls.MONEY_INVESTED_COLUMN].astype(float)+dataframe[cls.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)
+        return money_array((market_value*ter/100.0/cls.DAYS_PER_YEAR).cumsum())
 
     def _get_ticker_from_dataframe(self, dataframe: pd.DataFrame) -> str:
         # IMPORTANT! method works only after splitting dataframe into separate ones (each has information about a single ticker)

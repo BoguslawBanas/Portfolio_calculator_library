@@ -17,7 +17,7 @@ from .bank_account_calculator_library import BankAccount
 from .benchmark_calculator_library import Benchmark
 from .cache_library import DiskCache
 from .concurrency_library import Concurrency
-from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row
+from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent
 
 
 class Portfolio(IrrMixin, ReprMixin):
@@ -28,6 +28,9 @@ class Portfolio(IrrMixin, ReprMixin):
     # Only present when a Stock source contributed - read via self.data.get(DIVIDEND_COLUMN,
     # 0.0), not [].
     DIVIDEND_COLUMN='Dividend'
+    # Estimated fund fees paid so far (see Stock.TER_COST_COLUMN) - like DIVIDEND_COLUMN, only
+    # present when a Stock source contributed, so read it via .get()/an `in` check.
+    TER_COST_COLUMN='Ter_cost'
     # Unrealized gain plus dividends, excluding gain already locked in by a sell (each source's
     # own Realized_profit; only BankAccount has none to exclude). Every source contributes it,
     # so unlike DIVIDEND_COLUMN this is always present - safe to read via self.data[...] directly.
@@ -36,6 +39,9 @@ class Portfolio(IrrMixin, ReprMixin):
     PROFIT_EXCLUDING_DIVIDEND_COLUMN='Profit_excluding_dividends'
     DAILY_RETURN_COLUMN='Daily_return'
     IRR_COLUMN='Irr'
+    # Cumulative time-weighted return (%), float - set in __init__ (see calculator_mixins.
+    # twr_percent), so unlike IRR_COLUMN it needs no calculate_irr() call.
+    TWR_COLUMN='Twr'
     # Working-only columns, created and dropped again within calculate_irr.
     PREV_MONEY_INVESTED_COLUMN='Prev_money_inv'
     TOTAL_MONEY_COLUMN='Total_money'
@@ -46,7 +52,7 @@ class Portfolio(IrrMixin, ReprMixin):
     # market price to simulate a position in.
     BENCHMARK_ASSET_TYPES={'stock', 'commodities', 'crypto'}
 
-    def __init__(self, sources: dict, tickers_json: str=None, currency_to: str='USD', cache_dir: str=None, force_refresh: bool=False, include_native_currency: bool=False, commodity_tickers_json: str=None, crypto_tickers_json: str=None, max_workers: int=Concurrency.DEFAULT_MAX_WORKERS):
+    def __init__(self, sources: dict, tickers_json: str=None, currency_to: str='USD', cache_dir: str=None, force_refresh: bool=False, include_native_currency: bool=False, commodity_tickers_json: str=None, crypto_tickers_json: str=None, max_workers: int=Concurrency.DEFAULT_MAX_WORKERS, ter_json: str=None):
         """sources: dict mapping each directory to its asset type, one of VALID_SOURCE_TYPES;
         any other value raises ValueError immediately, before any source is constructed. Each
         directory goes straight to the matching source class, which does its own CSV loading.
@@ -93,7 +99,14 @@ class Portfolio(IrrMixin, ReprMixin):
         max_workers: passed through to every Stock/Commodity/Crypto source - each fetches its own
         tickers'/symbols' price history on a bounded thread pool of this size instead of one at a
         time (concurrency_library.Concurrency). PolishRetailBonds/BankAccount don't take it - they
-        have no per-holding yfinance fetch to parallelize."""
+        have no per-holding yfinance fetch to parallelize.
+
+        ter_json: optional {isin: TER % per year}, passed through to every Stock source (see
+        Stock). Merged into ter_by_ticker/ter_cost_per_year_by_ticker/total_ter_cost_per_year,
+        plus weighted_ter: total_ter_cost_per_year as a % of the whole portfolio's
+        total_current_value - every non-fund holding (bonds, bank accounts, single stocks, ...)
+        counts at 0% TER. Informational only - yfinance prices are already net of fund fees, so
+        nothing is subtracted from Profit."""
         # Kept so simulate_benchmark can default to it - self.data is already in this currency.
         self.currency_to=currency_to
         # Each constructed source instance, keyed by its own directory - unlike every dict below
@@ -144,6 +157,10 @@ class Portfolio(IrrMixin, ReprMixin):
         # what it turned into (everything paid back plus the market value of what's still held,
         # net of anything reinvested). A closed position is compared against what was put into it.
         self.total_capital_value=Decimal('0')
+        # Fund fees, from every Stock source's own ter_json-derived figures (see Stock).
+        self.ter_by_ticker=dict()
+        self.ter_cost_per_year_by_ticker=dict()
+        self.total_ter_cost_per_year=Decimal('0')
         portfolio_list=list()
         # Shared across every source below so a currency pair fetched by one is reused by
         # another instead of each fetching its own.
@@ -174,8 +191,8 @@ class Portfolio(IrrMixin, ReprMixin):
         with tqdm(total=total_units, desc='Loading portfolio') as progress_bar:
             for dir, type in sources.items():
                 if type=='stock':
-                    source=Stock(dir, tickers_json, currency_to, progress_callback=progress_bar.update, cache_dir=cache_dir, force_refresh=force_refresh, include_native_currency=include_native_currency, currency_cache=currency_cache, max_workers=max_workers)
-                    self._absorb_source(dir, source, supports_native_currency=include_native_currency)
+                    source=Stock(dir, tickers_json, currency_to, progress_callback=progress_bar.update, cache_dir=cache_dir, force_refresh=force_refresh, include_native_currency=include_native_currency, currency_cache=currency_cache, max_workers=max_workers, ter_json=ter_json)
+                    self._absorb_source(dir, source, supports_native_currency=include_native_currency, supports_ter=True)
                 elif type=='bonds':
                     source=PolishRetailBonds(dir, currency_to, progress_callback=progress_bar.update, cache_dir=cache_dir, force_refresh=force_refresh, currency_cache=currency_cache)
                     self._absorb_source(dir, source)
@@ -257,16 +274,26 @@ class Portfolio(IrrMixin, ReprMixin):
         for key, value in self.distribution_by_currency_capital_value.items():
             self.distribution_by_currency_capital_value[key]=100.0*float(value)/float(self.total_capital_value) if self.total_capital_value else 0.0
 
+        # A ratio, not money - float, guarded like the distributions above.
+        self.weighted_ter=100.0*float(self.total_ter_cost_per_year)/float(self.total_current_value) if self.total_current_value else 0.0
+
         self.data=self.merge(portfolio_list)
+        # Market value actually held is Money_invested + Profit_without_dividends - realized
+        # gains/dividends already taken out of positions aren't exposed to the next day's move.
+        self.data[self.TWR_COLUMN]=twr_percent(
+            self.data[self.MONEY_INVESTED_COLUMN],
+            self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN],
+            self.data[self.PROFIT_COLUMN],
+        )
 
         if cache_dir is not None:
             DiskCache(cache_dir).evict_stale_if_due()
 
     @classmethod
-    def from_csv(cls, dataframe_file: str, source_type: str, tickers_json: str=None, cache_dir: str=None, force_refresh: bool=False, include_native_currency: bool=False) -> 'Portfolio':
+    def from_csv(cls, dataframe_file: str, source_type: str, tickers_json: str=None, cache_dir: str=None, force_refresh: bool=False, include_native_currency: bool=False, ter_json: str=None) -> 'Portfolio':
         """Single-source convenience: Portfolio({dataframe_file: source_type}, ...).
         dataframe_file is a source directory (holding that type's CSVs), not a single CSV file."""
-        return cls({dataframe_file: source_type}, tickers_json, cache_dir=cache_dir, force_refresh=force_refresh, include_native_currency=include_native_currency)
+        return cls({dataframe_file: source_type}, tickers_json, cache_dir=cache_dir, force_refresh=force_refresh, include_native_currency=include_native_currency, ter_json=ter_json)
 
     @staticmethod
     def _accumulate_by_currency(target: dict, currency_by_ticker: dict, key, amount: Decimal):
@@ -276,12 +303,13 @@ class Portfolio(IrrMixin, ReprMixin):
         currency_code=currency_by_ticker[key].upper()
         target[currency_code]=target.get(currency_code, Decimal('0'))+amount
 
-    def _absorb_source(self, dir: str, source, supports_currency: bool=True, supports_native_currency: bool=False):
+    def _absorb_source(self, dir: str, source, supports_currency: bool=True, supports_native_currency: bool=False, supports_ter: bool=False):
         """Folds one already-constructed source instance into the matching portfolio-level
         totals/distributions.
         supports_currency: False only for BankAccount, which has no currency_by_ticker.
         supports_native_currency: True only when include_native_currency was requested for a
-        source that supports it (Stock/Commodity/Crypto)."""
+        source that supports it (Stock/Commodity/Crypto).
+        supports_ter: True only for Stock, the one source with ter_by_ticker."""
         self.sources_by_directory[dir]=source
         self.distribution_by_directory[dir]=source.total_money_invested
         self.distribution_by_directory_currently_invested[dir]=source.total_money_currently_invested
@@ -333,6 +361,14 @@ class Portfolio(IrrMixin, ReprMixin):
         if supports_native_currency:
             self.native_data.update(source.native_data)
             self.native_currency.update(source.native_currency)
+
+        if supports_ter:
+            # A ticker held in two Stock directories shares one TER (same ter_json) and sums its
+            # yearly cost.
+            self.ter_by_ticker.update(source.ter_by_ticker)
+            for ticker, cost in source.ter_cost_per_year_by_ticker.items():
+                self.ter_cost_per_year_by_ticker[ticker]=self.ter_cost_per_year_by_ticker.get(ticker, Decimal('0'))+cost
+            self.total_ter_cost_per_year+=source.total_ter_cost_per_year
 
     def simulate_benchmark(self, symbol, asset_type='stock', currency=None, currency_to: str=None, tickers_json: str=None, cache_dir: str=None, force_refresh: bool=False) -> Benchmark:
         """Simulates buying a stock/ETF/commodity/crypto - or a weighted basket of them - with

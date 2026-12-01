@@ -50,6 +50,22 @@ def test_withdrawal_sells_units_worth_the_withdrawn_amount():
     assert benchmark.total_money_invested==pytest.approx(1000.0)  # gross buys only, unreduced by the withdrawal
 
 
+def test_twr_is_the_tickers_own_price_return_regardless_of_contributions():
+    # A second contribution mid-way changes Money_invested, not the TWR - which stays the
+    # ticker's own price move since the first buy (FAKEUSD pays no dividends).
+    idx=pd.date_range('2024-01-01', '2024-01-10')
+    contributions=pd.Series(0.0, index=idx)
+    contributions.loc['2024-01-02']=1000.0
+    contributions.loc['2024-01-06']=5000.0
+    benchmark=Benchmark(contributions, 'FAKEUSD', currency='usd', currency_to='usd')
+    full=fake_close(idx.min(), pd.Timestamp.today())
+    expected=(full.loc['2024-01-10']/full.loc['2024-01-02']-1.0)*100.0
+    twr=benchmark.data[Benchmark.TWR_COLUMN]
+    assert twr.iloc[0]==pytest.approx(0.0)
+    # Money values are rounded to cents, so the chained return is only cent-accurate.
+    assert twr.iloc[-1]==pytest.approx(expected, abs=1e-3)
+
+
 def test_calculate_irr_populates_irr_column_starting_at_zero():
     idx=pd.date_range('2024-01-01', '2024-02-01')
     contributions=pd.Series(0.0, index=idx)

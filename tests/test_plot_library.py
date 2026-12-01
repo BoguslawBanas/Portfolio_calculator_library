@@ -10,14 +10,17 @@ tests can assert on fig.data.
 """
 
 from datetime import date, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 import pandas as pd
 import plotly.graph_objects as go
 
-from Portfolio_calculator_library import Portfolio, Plot
+from Portfolio_calculator_library import Portfolio, Plot, Benchmark
 from Portfolio_calculator_library.plot_library import COLOR_GOOD, COLOR_CRITICAL
+from Portfolio_calculator_library.calculator_mixins import twr_percent
 
 
 def build_portfolio(make_source_dir, make_tickers_json, currency_to='usd'):
@@ -198,6 +201,61 @@ def test_benchmark_comparison_plot_overlays_both_irr_series(portfolio, captured_
     assert hasattr(benchmark, 'portfolio')  # calculate_irr() was called on it too, automatically
 
 
+def test_performance_plot_twr_needs_no_calculate_irr(portfolio, captured_figures):
+    # Twr lives on portfolio.data from construction - unlike 'irr', no .portfolio is needed.
+    assert not hasattr(portfolio, 'portfolio')
+    plot=Plot(portfolio)
+    plot.performance_plot(metric=Plot.PERFORMANCE_PLOT_METRIC_TWR)
+    fig, _=captured_figures[-1]
+
+    assert not hasattr(portfolio, 'portfolio')
+    assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TWR_COLUMN].tolist())
+    assert fig.layout.yaxis.title.text=="TWR (%)"
+
+
+def test_performance_plot_twr_candlestick_aggregates_twr(portfolio, captured_figures):
+    plot=Plot(portfolio)
+    plot.performance_plot(kind=Plot.PERFORMANCE_PLOT_KIND_CANDLESTICK, resample_rule='W', metric=Plot.PERFORMANCE_PLOT_METRIC_TWR)
+    fig, _=captured_figures[-1]
+
+    weekly=portfolio.data[Portfolio.TWR_COLUMN].resample('W')
+    assert isinstance(fig.data[0], go.Candlestick)
+    assert list(fig.data[0].close)==pytest.approx(weekly.last().tolist())
+    assert list(fig.data[0].low)==pytest.approx(weekly.min().tolist())
+
+
+def test_performance_plot_twr_with_benchmark_overlays_both_twr_series(portfolio, captured_figures):
+    plot=Plot(portfolio)
+    benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
+    plot.performance_plot(benchmark=benchmark, benchmark_name='FAKEUSD', metric=Plot.PERFORMANCE_PLOT_METRIC_TWR)
+    fig, _=captured_figures[-1]
+
+    assert fig.data[1].name=='FAKEUSD'
+    assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TWR_COLUMN].resample('W').ffill().tolist())
+    assert list(fig.data[1].y)==pytest.approx(benchmark.data[Benchmark.TWR_COLUMN].resample('W').ffill().tolist())
+    assert not hasattr(benchmark, 'portfolio')  # no calculate_irr() needed on either side
+
+
+def test_benchmark_comparison_plot_twr_overlays_both_twr_series(portfolio, captured_figures):
+    plot=Plot(portfolio)
+    benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
+    plot.benchmark_comparison_plot(benchmark, benchmark_name='FAKEUSD', resample_rule='D', metric=Plot.PERFORMANCE_PLOT_METRIC_TWR)
+    fig, _=captured_figures[-1]
+
+    assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TWR_COLUMN].tolist())
+    assert list(fig.data[1].y)==pytest.approx(benchmark.data[Benchmark.TWR_COLUMN].tolist())
+    assert fig.layout.yaxis.title.text=="TWR (%)"
+
+
+def test_performance_plot_and_benchmark_comparison_plot_reject_unknown_metric(portfolio):
+    plot=Plot(portfolio)
+    with pytest.raises(ValueError, match="Unknown performance metric"):
+        plot.performance_plot(metric='nonsense')
+    benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
+    with pytest.raises(ValueError, match="Unknown performance metric"):
+        plot.benchmark_comparison_plot(benchmark, metric='nonsense')
+
+
 def test_revenue_plot_include_dividends_true_is_a_single_profit_line(portfolio, captured_figures):
     plot=Plot(portfolio)
     plot.revenue_plot(include_dividends=True)
@@ -250,9 +308,141 @@ def test_revenue_plot_with_benchmark_adds_revenue_overlay_line(portfolio, captur
     assert list(fig.data[1].y)==pytest.approx(expected.tolist())
 
 
-def test_drawdown_plot_matches_running_peak_to_trough_decline(portfolio, captured_figures):
+def stub_portfolio(money_invested: list, profit_without_dividends: list, profit: list):
+    """Just enough of a Portfolio for drawdown_plot - .data plus the column constants - with
+    exact, hand-picked daily figures (Decimal, like the real money columns), so each case's
+    expected drawdown is known exactly instead of re-derived from FakeTicker prices. Twr is
+    filled in the same way Portfolio.__init__ does it."""
+    index=pd.date_range('2024-01-01', periods=len(money_invested), freq='D')
+    money=lambda values: [Decimal(str(value)) for value in values]
+    data=pd.DataFrame({
+        Portfolio.MONEY_INVESTED_COLUMN: money(money_invested),
+        Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN: money(profit_without_dividends),
+        Portfolio.PROFIT_COLUMN: money(profit),
+    }, index=index)
+    data[Portfolio.TWR_COLUMN]=twr_percent(
+        data[Portfolio.MONEY_INVESTED_COLUMN],
+        data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN],
+        data[Portfolio.PROFIT_COLUMN],
+    )
+    return SimpleNamespace(
+        data=data,
+        MONEY_INVESTED_COLUMN=Portfolio.MONEY_INVESTED_COLUMN,
+        PROFIT_WITHOUT_DIVIDEND_COLUMN=Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN,
+        PROFIT_COLUMN=Portfolio.PROFIT_COLUMN,
+        TWR_COLUMN=Portfolio.TWR_COLUMN,
+    )
+
+
+def drawdown_values(portfolio, captured_figures, method: str=None) -> list:
     plot=Plot(portfolio)
-    plot.drawdown_plot()
+    if method is None:
+        plot.drawdown_plot()
+    else:
+        plot.drawdown_plot(method=method)
+    fig, _=captured_figures[-1]
+    return list(fig.data[0].y)
+
+
+def test_drawdown_plot_twr_tracks_market_loss_and_recovery(captured_figures):
+    # 1000 invested; -100, then +50, then +50: returns -10%, +50/900, +50/950 -> index
+    # 1, 1, 0.9, 0.95, 1.0.
+    portfolio=stub_portfolio([0, 1000, 1000, 1000, 1000], [0, 0, -100, -50, 0], [0, 0, -100, -50, 0])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0, 0.0, -10.0, -5.0, 0.0])
+
+
+def test_drawdown_plot_twr_ignores_withdrawals(captured_figures):
+    # Half withdrawn on day 3, no market move at all - not a loss.
+    portfolio=stub_portfolio([0, 1000, 1000, 500, 500], [0]*5, [0]*5)
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0]*5)
+    # Total value does drop by half, though.
+    assert drawdown_values(portfolio, captured_figures, Plot.DRAWDOWN_PLOT_METHOD_VALUE)==pytest.approx([0.0, 0.0, 0.0, -50.0, -50.0])
+
+
+def test_drawdown_plot_twr_ignores_a_profitable_sell(captured_figures):
+    # Bought for 1000, up 200, then fully sold: cost basis leaves Money_invested, the 200 stays in
+    # Profit as realized - no market move on the sell day.
+    portfolio=stub_portfolio([0, 1000, 1000, 0], [0, 0, 200, 0], [0, 0, 200, 200])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0]*4)
+    # Total value drops from 1200 to 200 - a "drawdown" despite the gain.
+    assert drawdown_values(portfolio, captured_figures, Plot.DRAWDOWN_PLOT_METHOD_VALUE)==pytest.approx([0.0, 0.0, 0.0, -100.0*1000/1200])
+
+
+def test_drawdown_plot_twr_is_not_masked_by_a_new_deposit(captured_figures):
+    # Down 10%, then 1000 more deposited with no market move - still 10% below the peak.
+    portfolio=stub_portfolio([0, 1000, 1000, 2000], [0, 0, -100, -100], [0, 0, -100, -100])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0, 0.0, -10.0, -10.0])
+    # Total value (900 -> 1900) sets a new peak instead, hiding the loss.
+    assert drawdown_values(portfolio, captured_figures, Plot.DRAWDOWN_PLOT_METHOD_VALUE)==pytest.approx([0.0, 0.0, -10.0, 0.0])
+
+
+def test_drawdown_plot_twr_measures_a_buy_days_own_move_against_the_new_money(captured_figures):
+    # Bought for 1000 and closed 2% lower the same day - nothing was held the day before, so
+    # that first-day loss is only visible because the inflow counts from the start of its day.
+    portfolio=stub_portfolio([0, 1000, 1000], [0, -20, -20], [0, -20, -20])
+    assert drawdown_values(portfolio, captured_figures)==pytest.approx([0.0, -2.0, -2.0])
+
+
+def test_drawdown_plot_twr_on_a_real_portfolio_never_rises_above_zero(portfolio, captured_figures):
+    values=drawdown_values(portfolio, captured_figures)
+    assert len(values)==len(portfolio.data)
+    assert values[0]==0.0
+    assert all(value<=1e-9 for value in values)
+
+
+def build_ter_portfolio(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                   "2024-01-15,IE0000000001,10,100.0,0.0\n"
+                   "2024-01-15,IE0000000002,10,100.0,0.0\n"
+                   "2024-01-15,US0000000001,5,100.0,0.0\n",
+    })
+    tickers_json=make_tickers_json({"IE0000000001": "FUNDAUSD", "IE0000000002": "FUNDBUSD", "US0000000001": "FAKEUSD"})
+    ter_json=make_tickers_json({"IE0000000001": 0.07, "IE0000000002": 0.2}, filename='ter.json')
+    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
+
+
+def test_ter_plot_by_ticker_shows_only_funds_highest_ter_first(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_ter_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ter_plot()
+    fig, path=captured_figures[-1]
+
+    assert path is None
+    assert list(fig.data[0].x)==['FUNDBUSD', 'FUNDAUSD']  # FAKEUSD (0%) left out
+    assert list(fig.data[0].y)==pytest.approx([0.2, 0.07])
+    assert list(fig.data[0].text)==[f"{float(portfolio.ter_cost_per_year_by_ticker[ticker]):.2f}/year" for ticker in ['FUNDBUSD', 'FUNDAUSD']]
+    assert f"{portfolio.weighted_ter:.3f}%" in fig.layout.title.text
+
+
+def test_ter_plot_cost_matches_the_ter_cost_column(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_ter_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).ter_plot(kind=Plot.TER_PLOT_KIND_COST)
+    fig, _=captured_figures[-1]
+    assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TER_COST_COLUMN].astype(float).tolist())
+
+
+def test_ter_plot_cost_without_a_stock_source_is_flat_zero(captured_figures):
+    portfolio=stub_portfolio([0, 1000, 1000], [0]*3, [0]*3)
+    portfolio.TER_COST_COLUMN=Portfolio.TER_COST_COLUMN
+    Plot(portfolio).ter_plot(kind=Plot.TER_PLOT_KIND_COST)
+    fig, _=captured_figures[-1]
+    assert list(fig.data[0].y)==[0.0, 0.0, 0.0]
+
+
+def test_ter_plot_rejects_unknown_kind(portfolio):
+    with pytest.raises(ValueError, match="Unknown ter_plot kind"):
+        Plot(portfolio).ter_plot(kind='nonsense')
+
+
+def test_drawdown_plot_rejects_unknown_method(portfolio):
+    plot=Plot(portfolio)
+    with pytest.raises(ValueError, match="Unknown drawdown_plot method"):
+        plot.drawdown_plot(method='nonsense')
+
+
+def test_drawdown_plot_value_method_matches_running_peak_to_trough_decline(portfolio, captured_figures):
+    plot=Plot(portfolio)
+    plot.drawdown_plot(method=Plot.DRAWDOWN_PLOT_METHOD_VALUE)
     fig, path=captured_figures[-1]
 
     assert path is None

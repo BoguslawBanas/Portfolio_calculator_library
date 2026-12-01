@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from .currency_calculator_library import get_cached_currency
 from .price_source_library import PriceSource
-from .calculator_mixins import ReprMixin, IrrMixin, to_money, money_array
+from .calculator_mixins import ReprMixin, IrrMixin, to_money, money_array, twr_percent
 
 
 class Benchmark(IrrMixin, ReprMixin):
@@ -21,6 +21,7 @@ class Benchmark(IrrMixin, ReprMixin):
     MONEY_INVESTED_COLUMN='Money_invested'
     PROFIT_COLUMN='Profit'
     IRR_COLUMN='Irr'
+    TWR_COLUMN='Twr'
     PREV_MONEY_INVESTED_COLUMN='Prev_money_inv'
     TOTAL_MONEY_COLUMN='Total_money'
     CASHFLOW_COLUMN='Cashflow'
@@ -101,6 +102,16 @@ class Benchmark(IrrMixin, ReprMixin):
             self.MONEY_INVESTED_COLUMN: money_array(money_invested_cumulative),
             self.PROFIT_COLUMN: money_array(profit),
         }, index=contributions.index)
+        # Everything is still held here - dividends are reinvested and nothing is ever sold for a
+        # realized gain - so market value is Money_invested + Profit. Every contribution buys at
+        # that day's close, so it's exposed from the next day on (inflows_at_start_of_day=False),
+        # which makes the TWR exactly the basket's own total return.
+        self.data[self.TWR_COLUMN]=twr_percent(
+            self.data[self.MONEY_INVESTED_COLUMN],
+            self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_COLUMN],
+            self.data[self.PROFIT_COLUMN],
+            inflows_at_start_of_day=False,
+        )
 
         self.total_money_invested=to_money(contributions.clip(lower=0.0).sum())
         self.total_current_value=to_money(total_value[-1]) if n else Decimal('0')

@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [Unreleased]
+
+### Added
+- `Portfolio.data` and `Benchmark.data` now carry a `Twr` column - cumulative time-weighted
+  return (%), computed at construction (`calculator_mixins.twr_percent`), so no
+  `calculate_irr()` call is needed. Unlike the money-weighted `Irr`, it ignores when money went
+  in or out, so it measures how the investments did rather than how the investor's own money
+  did. A `Benchmark`'s `Twr` is exactly its ticker's/basket's own total return.
+- TER (Total Expense Ratio) reporting: an optional `ter_json` (`{isin: TER % per year}`) on
+  `Stock` and `Portfolio` (a new last argument, so existing calls are unaffected). Adds
+  `ter_by_ticker`, `ter_cost_per_year_by_ticker`, `total_ter_cost_per_year`, a daily `Ter_cost`
+  column (estimated fees paid so far), and `Portfolio.weighted_ter` (yearly fees as a % of the
+  whole portfolio's current value), plus `Plot.ter_plot(kind='ticker'|'cost')`. Informational
+  only - yfinance prices are already net of fund fees, so nothing is subtracted from `Profit`.
+- `metric='irr'|'twr'` on `Plot.performance_plot` and `Plot.benchmark_comparison_plot`
+  (default `'irr'`, unchanged behavior). `metric` is a new argument before `path_to_save_fig`,
+  so a call passing `path_to_save_fig` positionally must now pass it by keyword.
+
+### Changed
+- `Plot.drawdown_plot` now measures drawdown on a time-weighted return index by default
+  (`method='twr'`), so deposits, withdrawals, sells and bond maturities no longer show up as
+  gains or losses - previously a profitable sell or a withdrawal appeared as a drawdown, and a
+  deposit could hide a market loss. The previous total-value behavior is still available as
+  `method='value'`. `method` is a new argument before `path_to_save_fig`, so a call passing
+  `path_to_save_fig` positionally must now pass it by keyword.
+
 ## [0.4.4] - 2026-10-24
 
 ### Fixed
