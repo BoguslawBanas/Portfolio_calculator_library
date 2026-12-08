@@ -451,3 +451,52 @@ def test_ter_json_that_is_not_an_object_raises_value_error(make_source_dir, make
     ter_json=make_tickers_json([0.2], filename='ter.json')
     with pytest.raises(ValueError, match="ter_json must contain a JSON object"):
         build_stock(make_source_dir, make_tickers_json, FUND_AND_STOCK_BUYS, FUND_AND_STOCK_TICKERS, ter_json=ter_json)
+
+
+TWO_TICKER_FILES={'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                             "2024-01-15,US0000000001,10,100.0,0.01\n"
+                             "2024-01-20,US0000000002,5,50.0,0.0\n",
+                  'sell.csv': "date,isin,amount_of_units,price_of_unit\n"
+                              "2024-03-01,US0000000001,4,120.0\n"
+                              "2024-03-01,US0000000002,5,60.0\n",
+                  'dividend.csv': "date,isin,dividend\n2024-06-01,US0000000001,25.0\n"}
+
+
+def test_ticker_by_isin_lists_only_isins_present_in_the_directory(make_source_dir, make_tickers_json):
+    stock=build_stock(
+        make_source_dir, make_tickers_json, TWO_TICKER_FILES,
+        {"US0000000001": "FAKEUSD", "US0000000002": "OTHERUSD", "US9999999999": "NOTHELDUSD"},
+    )
+    assert stock.ticker_by_isin=={"US0000000001": "FAKEUSD", "US0000000002": "OTHERUSD"}
+
+
+def test_currently_invested_and_current_value_by_ticker_match_the_last_row_and_are_zero_once_sold(make_source_dir, make_tickers_json):
+    stock=build_stock(make_source_dir, make_tickers_json, TWO_TICKER_FILES, {"US0000000001": "FAKEUSD", "US0000000002": "OTHERUSD"})
+    last=stock.data.iloc[-1]
+
+    # OTHERUSD was bought and fully sold -> nothing held; FAKEUSD is the whole of what's left.
+    assert stock.currently_invested_by_ticker['OTHERUSD']==0
+    assert stock.current_value_by_ticker['OTHERUSD']==0
+    assert stock.currently_invested_by_ticker['FAKEUSD']==last[Stock.MONEY_INVESTED_COLUMN]
+    assert stock.current_value_by_ticker['FAKEUSD']==last[Stock.MONEY_INVESTED_COLUMN]+last[Stock.PROFIT_WITHOUT_DIVIDEND_COLUMN]
+    assert stock.total_current_value==stock.current_value_by_ticker['FAKEUSD']
+
+
+def test_transactions_returns_only_that_tickers_buys_and_sells_by_date(make_source_dir, make_tickers_json):
+    stock=build_stock(make_source_dir, make_tickers_json, TWO_TICKER_FILES, {"US0000000001": "FAKEUSD", "US0000000002": "OTHERUSD"})
+    transactions=stock.transactions('FAKEUSD')
+
+    assert list(transactions.columns)==['state', 'amount_of_units', 'price_of_unit', 'fee']
+    assert list(transactions.index)==[pd.Timestamp('2024-01-15'), pd.Timestamp('2024-03-01')]  # the dividend row isn't a trade
+    assert list(transactions['state'])==['buy', 'sell']
+    assert list(transactions['amount_of_units'])==[10, 4]
+    assert list(transactions['price_of_unit'])==[100.0, 120.0]
+    assert transactions['fee'].iloc[0]==0.01
+    assert pd.isna(transactions['fee'].iloc[1])  # a sell row has no fee
+
+
+def test_transactions_of_a_ticker_with_no_buys_or_sells_is_empty(make_source_dir, make_tickers_json):
+    stock=build_stock(make_source_dir, make_tickers_json, TWO_TICKER_FILES, {"US0000000001": "FAKEUSD", "US0000000002": "OTHERUSD"})
+    transactions=stock.transactions('NOSUCHTICKER')
+    assert transactions.empty
+    assert list(transactions.columns)==['state', 'amount_of_units', 'price_of_unit', 'fee']

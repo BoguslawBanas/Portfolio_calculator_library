@@ -47,6 +47,14 @@ class Portfolio(IrrMixin, ReprMixin):
     TOTAL_MONEY_COLUMN='Total_money'
     CASHFLOW_COLUMN='Cashflow'
 
+    # --- Output: columns of holdings() (one row per stock/ETF in a Stock source). ---
+    HOLDINGS_ISIN_COLUMN='isin'
+    HOLDINGS_TICKER_COLUMN='ticker'
+    HOLDINGS_CURRENCY_COLUMN='currency'
+    HOLDINGS_DIRECTORY_COLUMN='directory'
+    HOLDINGS_CURRENTLY_INVESTED_COLUMN='currently_invested'
+    HOLDINGS_CURRENT_VALUE_COLUMN='current_value'
+
     VALID_SOURCE_TYPES={'stock', 'bonds', 'commodities', 'crypto', 'bank_account'}
     # Subset of VALID_SOURCE_TYPES simulate_benchmark accepts - 'bonds'/'bank_account' have no
     # market price to simulate a position in.
@@ -161,6 +169,8 @@ class Portfolio(IrrMixin, ReprMixin):
         self.ter_by_ticker=dict()
         self.ter_cost_per_year_by_ticker=dict()
         self.total_ter_cost_per_year=Decimal('0')
+        # {isin: ticker} for every stock/ETF held in any Stock source (see holdings()).
+        self.ticker_by_isin=dict()
         portfolio_list=list()
         # Shared across every source below so a currency pair fetched by one is reused by
         # another instead of each fetching its own.
@@ -192,7 +202,7 @@ class Portfolio(IrrMixin, ReprMixin):
             for dir, type in sources.items():
                 if type=='stock':
                     source=Stock(dir, tickers_json, currency_to, progress_callback=progress_bar.update, cache_dir=cache_dir, force_refresh=force_refresh, include_native_currency=include_native_currency, currency_cache=currency_cache, max_workers=max_workers, ter_json=ter_json)
-                    self._absorb_source(dir, source, supports_native_currency=include_native_currency, supports_ter=True)
+                    self._absorb_source(dir, source, supports_native_currency=include_native_currency, supports_ter=True, supports_isin=True)
                 elif type=='bonds':
                     source=PolishRetailBonds(dir, currency_to, progress_callback=progress_bar.update, cache_dir=cache_dir, force_refresh=force_refresh, currency_cache=currency_cache)
                     self._absorb_source(dir, source)
@@ -303,13 +313,14 @@ class Portfolio(IrrMixin, ReprMixin):
         currency_code=currency_by_ticker[key].upper()
         target[currency_code]=target.get(currency_code, Decimal('0'))+amount
 
-    def _absorb_source(self, dir: str, source, supports_currency: bool=True, supports_native_currency: bool=False, supports_ter: bool=False):
+    def _absorb_source(self, dir: str, source, supports_currency: bool=True, supports_native_currency: bool=False, supports_ter: bool=False, supports_isin: bool=False):
         """Folds one already-constructed source instance into the matching portfolio-level
         totals/distributions.
         supports_currency: False only for BankAccount, which has no currency_by_ticker.
         supports_native_currency: True only when include_native_currency was requested for a
         source that supports it (Stock/Commodity/Crypto).
-        supports_ter: True only for Stock, the one source with ter_by_ticker."""
+        supports_ter: True only for Stock, the one source with ter_by_ticker.
+        supports_isin: True only for Stock, the one source with ticker_by_isin."""
         self.sources_by_directory[dir]=source
         self.distribution_by_directory[dir]=source.total_money_invested
         self.distribution_by_directory_currently_invested[dir]=source.total_money_currently_invested
@@ -369,6 +380,53 @@ class Portfolio(IrrMixin, ReprMixin):
             for ticker, cost in source.ter_cost_per_year_by_ticker.items():
                 self.ter_cost_per_year_by_ticker[ticker]=self.ter_cost_per_year_by_ticker.get(ticker, Decimal('0'))+cost
             self.total_ter_cost_per_year+=source.total_ter_cost_per_year
+
+        if supports_isin:
+            self.ticker_by_isin.update(source.ticker_by_isin)
+
+    def holdings(self) -> pd.DataFrame:
+        """Every stock/ETF in the portfolio, one row per (source directory, ISIN): isin, ticker,
+        currency (its native currency, uppercased), directory, currently_invested (cost basis
+        still held) and current_value (cost basis + unrealized gain) - the two as Decimal money
+        in currency_to, both 0 for a fully sold position. A ticker held in two Stock directories
+        has a row for each. Empty (with the same columns) when there is no Stock source - only
+        Stock has ISINs, so commodities/crypto/bonds/bank accounts aren't listed."""
+        rows=list()
+        for dir, source in self.sources_by_directory.items():
+            if not isinstance(source, Stock):
+                continue
+            for isin, ticker in source.ticker_by_isin.items():
+                rows.append({
+                    self.HOLDINGS_ISIN_COLUMN: isin,
+                    self.HOLDINGS_TICKER_COLUMN: ticker,
+                    self.HOLDINGS_CURRENCY_COLUMN: source.currency_by_ticker[ticker].upper(),
+                    self.HOLDINGS_DIRECTORY_COLUMN: dir,
+                    self.HOLDINGS_CURRENTLY_INVESTED_COLUMN: source.currently_invested_by_ticker[ticker],
+                    self.HOLDINGS_CURRENT_VALUE_COLUMN: source.current_value_by_ticker[ticker],
+                })
+        return pd.DataFrame(rows, columns=[
+            self.HOLDINGS_ISIN_COLUMN, self.HOLDINGS_TICKER_COLUMN, self.HOLDINGS_CURRENCY_COLUMN,
+            self.HOLDINGS_DIRECTORY_COLUMN, self.HOLDINGS_CURRENTLY_INVESTED_COLUMN, self.HOLDINGS_CURRENT_VALUE_COLUMN,
+        ])
+
+    def stock_ticker(self, name: str) -> str:
+        """Resolves a stock/ETF's ISIN or ticker to its ticker; ValueError (listing what's
+        available) when it's neither."""
+        if name in self.ticker_by_isin:
+            return self.ticker_by_isin[name]
+        if name in self.ticker_by_isin.values():
+            return name
+        available=', '.join(f"{isin} ({ticker})" for isin, ticker in sorted(self.ticker_by_isin.items()))
+        raise ValueError(f"Unknown stock {name!r} - expected an ISIN or ticker from: {available or 'none (no Stock source)'}.")
+
+    def stock_transactions(self, name: str) -> pd.DataFrame:
+        """The recorded buys/sells of one stock/ETF (by ISIN or ticker), across every Stock
+        directory holding it - see Stock.transactions for the columns. Native currency, as
+        recorded, not converted to currency_to."""
+        ticker=self.stock_ticker(name)
+        frames=[source.transactions(ticker) for source in self.sources_by_directory.values() if isinstance(source, Stock) and ticker in source.ticker_by_isin.values()]
+        non_empty=[frame for frame in frames if not frame.empty]
+        return pd.concat(non_empty).sort_index(kind='stable') if non_empty else frames[0]
 
     def simulate_benchmark(self, symbol, asset_type='stock', currency=None, currency_to: str=None, tickers_json: str=None, cache_dir: str=None, force_refresh: bool=False) -> Benchmark:
         """Simulates buying a stock/ETF/commodity/crypto - or a weighted basket of them - with

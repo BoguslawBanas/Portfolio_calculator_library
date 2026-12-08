@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [0.5.1] - 2026-12-08
+
+### Added
+- `Portfolio.holdings()` / `Portfolio.ticker_by_isin` - the list of stocks/ETFs in the portfolio:
+  one row per (source directory, ISIN) with `isin`, `ticker`, native `currency`, `directory`,
+  `currently_invested` and `current_value` (both 0 once fully sold). `Portfolio.stock_ticker()`
+  resolves an ISIN or ticker, and `Portfolio.stock_transactions()` returns a stock's recorded buys
+  and sells. `Stock` gains `ticker_by_isin`, `currently_invested_by_ticker`/
+  `current_value_by_ticker` (the absolute amounts behind its `distribution_by_ticker_*`
+  percentages) and `transactions(ticker)`.
+- `Plot.ticker_price_plot(ticker, start_date=None, end_date=None)` - a stock/ETF's daily price
+  with every buy and sell marked on it at its recorded price. Each marker's area is proportional
+  to the trade's size (units * price), normalized so the largest trade shown is small, with buys
+  and sells on one scale. Optional inclusive `start_date`/`end_date` limit the prices and trades
+  drawn. Takes the ticker or the ISIN; native currency; the price history is fetched when the
+  chart is drawn.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
