@@ -32,7 +32,7 @@ def build_portfolio(make_source_dir, make_tickers_json, currency_to='usd'):
         'dividend.csv': "date,isin,dividend\n2024-06-01,US0000000001,25.0\n",
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
-    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to=currency_to)
+    return Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to=currency_to)
 
 
 @pytest.fixture
@@ -287,7 +287,7 @@ def test_revenue_plot_defaults_dividends_to_zero_when_source_has_none(make_sourc
         'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n"
                        "2024-01-15,savings,1000.0,fixed,6.0,12,0.0\n",
     })
-    portfolio=Portfolio({account_dir: 'bank_account'})
+    portfolio=Portfolio({'main': {account_dir: 'bank_account'}})
     assert Portfolio.DIVIDEND_COLUMN not in portfolio.data.columns
     plot=Plot(portfolio)
     plot.revenue_plot(include_dividends=False)
@@ -399,7 +399,7 @@ def build_ter_portfolio(make_source_dir, make_tickers_json):
     })
     tickers_json=make_tickers_json({"IE0000000001": "FUNDAUSD", "IE0000000002": "FUNDBUSD", "US0000000001": "FAKEUSD"})
     ter_json=make_tickers_json({"IE0000000001": 0.07, "IE0000000002": 0.2}, filename='ter.json')
-    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
+    return Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
 
 
 def test_ter_plot_by_ticker_shows_only_funds_highest_ter_first(make_source_dir, make_tickers_json, captured_figures):
@@ -518,7 +518,7 @@ def test_dividend_income_plot_defaults_dividends_to_zero_when_source_has_none(ma
         'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n"
                        "2024-01-15,savings,1000.0,fixed,6.0,12,0.0\n",
     })
-    portfolio=Portfolio({account_dir: 'bank_account'})
+    portfolio=Portfolio({'main': {account_dir: 'bank_account'}})
     assert Portfolio.DIVIDEND_COLUMN not in portfolio.data.columns
     plot=Plot(portfolio)
     plot.dividend_income_plot()
@@ -591,7 +591,7 @@ def test_allocation_plot_histogram_revenue_colors_by_sign(make_source_dir, make_
         "US0000000001": "FAKEUSD",
         "US0000000002": "FAKEUSD2",
     })
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
     assert portfolio.distribution_by_ticker_revenue['FAKEUSD']<0
     assert portfolio.distribution_by_ticker_revenue['FAKEUSD2']>0
     plot=Plot(portfolio)
@@ -610,7 +610,7 @@ def test_allocation_plot_buckets_extra_slices_into_other(make_source_dir, make_t
         'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"+buy_rows,
     })
     tickers_json=make_tickers_json({f"ISIN{i}": f"FAKE{i}" for i in range(n)})
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
     plot=Plot(portfolio)
     plot.allocation_plot(by=Plot.ALLOCATION_PLOT_BY_TICKER, kind=Plot.ALLOCATION_PLOT_KIND_PIE, max_slices=7)
     fig, _=captured_figures[-1]
@@ -629,7 +629,7 @@ def test_allocation_plot_by_currency_matches_distribution_by_currency(make_sourc
         "US0000000001": "FAKEUSD",
         "US0000000002": "FAKEEUR",
     })
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
     assert set(portfolio.distribution_by_currency)=={'USD', 'EUR'}
     plot=Plot(portfolio)
     plot.allocation_plot(by=Plot.ALLOCATION_PLOT_BY_CURRENCY, kind=Plot.ALLOCATION_PLOT_KIND_PIE)
@@ -699,7 +699,7 @@ def test_allocation_comparison_plot_closed_position_is_shown_against_what_was_in
         'HELD': 'HELD',
         'SOLD': 'SOLD',
     })
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
     plot=Plot(portfolio)
     plot.allocation_comparison_plot(by=Plot.ALLOCATION_COMPARISON_PLOT_BY_TICKER)
     fig, _=captured_figures[-1]
@@ -725,7 +725,7 @@ def test_allocation_comparison_plot_does_not_double_count_money_reinvested_in_th
         'HELD': 'HELD',
         'TRADED': 'TRADED',
     })
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
     # Lifetime invested counts TRADED twice (1000+1200); capital invested doesn't.
     assert portfolio.distribution_by_ticker['TRADED']==pytest.approx(100.0*2200/3200)
     plot=Plot(portfolio)
@@ -747,7 +747,7 @@ def test_allocation_comparison_plot_keeps_fully_matured_bond_types(make_source_d
         'interest_rate.csv': "date,rate\n01-2020,5.0\n",
         'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
     })
-    portfolio=Portfolio({bonds_dir: 'bonds'}, currency_to='PLN')
+    portfolio=Portfolio({'main': {bonds_dir: 'bonds'}}, currency_to='PLN')
     plot=Plot(portfolio)
     plot.allocation_comparison_plot(by=Plot.ALLOCATION_COMPARISON_PLOT_BY_TICKER)
     fig, _=captured_figures[-1]
@@ -773,7 +773,7 @@ def test_allocation_over_time_plot_invested_reflects_when_each_directory_starts_
         'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n"
                        "2024-02-01,savings,500.0,fixed,0.0,12,0.0\n",
     })
-    portfolio=Portfolio({stock_dir: 'stock', account_dir: 'bank_account'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock', account_dir: 'bank_account'}}, tickers_json=tickers_json, currency_to='usd')
     plot=Plot(portfolio)
     plot.allocation_over_time_plot(metric=Plot.ALLOCATION_PLOT_METRIC_INVESTED)
     fig, path=captured_figures[-1]
@@ -802,7 +802,7 @@ def test_allocation_over_time_plot_stacked_kind_sums_to_100_at_final_day(make_so
         'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n"
                        "2024-02-01,savings,500.0,fixed,0.0,12,0.0\n",
     })
-    portfolio=Portfolio({stock_dir: 'stock', account_dir: 'bank_account'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock', account_dir: 'bank_account'}}, tickers_json=tickers_json, currency_to='usd')
     plot=Plot(portfolio)
     plot.allocation_over_time_plot(kind=Plot.ALLOCATION_OVER_TIME_PLOT_KIND_STACKED_PLOT)
     fig, _=captured_figures[-1]
@@ -831,7 +831,7 @@ def test_allocation_over_time_plot_buckets_extra_directories_into_other(make_sou
                            f"2024-01-15,acct,{100.0*(i+1)},fixed,0.0,12,0.0\n",
         })
         sources[account_dir]='bank_account'
-    portfolio=Portfolio(sources)
+    portfolio=Portfolio({'main': sources})
     plot=Plot(portfolio)
     plot.allocation_over_time_plot(max_slices=7)
     fig, _=captured_figures[-1]
@@ -861,7 +861,7 @@ def build_price_portfolio(make_source_dir, make_tickers_json, tickers=None, buys
                     "2024-03-01,US0000000001,4,120.0\n",
     })
     tickers_json=make_tickers_json(tickers or {"US0000000001": "FAKEUSD"})
-    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    return Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
 
 
 def test_ticker_price_plot_draws_the_price_line_and_marks_buys_and_sells(make_source_dir, make_tickers_json, captured_figures):
@@ -909,7 +909,7 @@ def test_ticker_price_plot_labels_the_axis_with_the_tickers_own_currency(make_so
 
 def test_ticker_price_plot_without_sells_has_an_empty_sell_trace(make_source_dir, make_tickers_json, captured_figures):
     stock_dir=make_source_dir('buyonly', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,98.5,0.0\n"})
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
     Plot(portfolio).ticker_price_plot('FAKEUSD')
     fig, _=captured_figures[-1]
 
@@ -921,7 +921,7 @@ def test_ticker_price_plot_fetches_from_the_first_trade_not_the_portfolios_start
     stock_dir=make_source_dir('stocks', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
                                                     "2024-01-15,US0000000001,10,100.0,0.0\n"
                                                     "2024-05-15,US0000000002,2,100.0,0.0\n"})
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "LATERUSD"}), currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "LATERUSD"}), currency_to='usd')
     Plot(portfolio).ticker_price_plot('LATERUSD')
     fig, _=captured_figures[-1]
     assert fig.data[0].x[0]==pd.Timestamp('2024-05-15')
@@ -1009,4 +1009,60 @@ def test_ticker_price_plot_start_date_after_end_date_raises_value_error(make_sou
     portfolio=build_price_portfolio(make_source_dir, make_tickers_json)
     with pytest.raises(ValueError, match="start_date 2024-03-01 is after end_date 2024-02-01"):
         Plot(portfolio).ticker_price_plot('FAKEUSD', start_date='2024-03-01', end_date='2024-02-01')
+    assert captured_figures==[]
+
+
+def build_parts_plot_portfolio(make_source_dir, make_tickers_json):
+    dir_a1=make_source_dir('a1', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    dir_a2=make_source_dir('a2', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-20,US0000000002,5,100.0,0.0\n"})
+    dir_ike=make_source_dir('ike', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-02-01,US0000000003,20,100.0,0.0\n"})
+    tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "SECONDUSD", "US0000000003": "THIRDUSD"})
+    return Portfolio({'broker_a': {dir_a1: 'stock', dir_a2: 'stock'}, 'ike': {dir_ike: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
+
+
+def test_allocation_plot_by_part_uses_the_part_distribution(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_parts_plot_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).allocation_plot(by='part', kind='histogram', metric='current_value')
+    fig, _=captured_figures[-1]
+
+    assert list(fig.data[0].x)==['ike', 'broker_a']  # largest first
+    assert list(fig.data[0].y)==pytest.approx([portfolio.distribution_by_part_current_value['ike'], portfolio.distribution_by_part_current_value['broker_a']])
+    assert fig.layout.xaxis.title.text=="Part"
+
+
+def test_allocation_comparison_plot_by_part_compares_capital_invested_with_capital_value(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_parts_plot_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).allocation_comparison_plot(by='part')
+    fig, _=captured_figures[-1]
+    invested, total_value=fig.data
+
+    assert list(invested.x)==['ike', 'broker_a']
+    assert list(invested.y)==pytest.approx([portfolio.distribution_by_part_capital_invested[part] for part in ('ike', 'broker_a')])
+    assert list(total_value.y)==pytest.approx([portfolio.distribution_by_part_capital_value[part] for part in ('ike', 'broker_a')])
+
+
+def test_allocation_over_time_plot_by_part_sums_each_parts_directories(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_parts_plot_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).allocation_over_time_plot(metric='current_value', by='part')
+    fig, _=captured_figures[-1]
+
+    assert sorted(trace.name for trace in fig.data)==['broker_a', 'ike']  # two parts, not three directories
+    final_by_name={trace.name: trace.y[-1] for trace in fig.data}
+    for part, pct in portfolio.distribution_by_part_current_value.items():
+        assert final_by_name[part]==pytest.approx(pct)
+    # Every day's shares sum to 100% once something is funded.
+    assert sum(trace.y[-1] for trace in fig.data)==pytest.approx(100.0)
+
+
+def test_allocation_over_time_plot_defaults_to_directories(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_parts_plot_portfolio(make_source_dir, make_tickers_json)
+    Plot(portfolio).allocation_over_time_plot()
+    fig, _=captured_figures[-1]
+    assert sorted(trace.name for trace in fig.data)==sorted(portfolio.sources_by_directory)
+
+
+def test_allocation_over_time_plot_unknown_by_raises_value_error(make_source_dir, make_tickers_json, captured_figures):
+    portfolio=build_parts_plot_portfolio(make_source_dir, make_tickers_json)
+    with pytest.raises(ValueError, match="Unknown allocation_over_time_plot by: 'ticker'"):
+        Plot(portfolio).allocation_over_time_plot(by='ticker')
     assert captured_figures==[]

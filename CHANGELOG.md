@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [Unreleased]
+
+### Changed
+- **Breaking:** `Portfolio`'s `sources` argument is now `{part: {directory: source type}}` - each
+  part a named group of source directories (e.g. one broker, one account) - instead of the flat
+  `{directory: source type}`. The flat shape is no longer accepted: it raises a `ValueError`
+  that spells out the new one. Migrate by wrapping the old dict in one part, e.g.
+  `Portfolio({"main": {"data/stocks": "stock", ...}})`. `Portfolio.from_csv` wraps its single
+  directory in a part named after the directory's folder.
+- `Portfolio.holdings()` has a new `part` column (before `directory`).
+- `Plot.allocation_over_time_plot` has a new `by` argument before `path_to_save_fig`, so a call
+  passing `path_to_save_fig` positionally must now pass it by keyword.
+
+### Added
+- Parts: `Portfolio.directories_by_part`/`part_by_directory`, and `distribution_by_part` with its
+  `_currently_invested`/`_current_value`/`_revenue`/`_total_value`/`_capital_invested`/
+  `_capital_value` variants - each part's share of the whole portfolio, the sum of its
+  directories. Parts only group the reporting: `Portfolio.data` and the ticker/currency
+  allocations are still one portfolio.
+- `by='part'` on `Plot.allocation_plot`, `Plot.allocation_comparison_plot` and
+  `Plot.allocation_over_time_plot`.
+- `Portfolio` validates `sources` before fetching anything: a part that isn't a non-empty dict,
+  or a directory listed under two parts (it would be counted twice), raises `ValueError`.
+
 ## [0.5.1] - 2026-12-08
 
 ### Added

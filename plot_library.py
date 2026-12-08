@@ -40,6 +40,7 @@ class Plot:
 
     ALLOCATION_PLOT_BY_TICKER='ticker'
     ALLOCATION_PLOT_BY_DIRECTORY='directory'
+    ALLOCATION_PLOT_BY_PART='part'
     ALLOCATION_PLOT_BY_CURRENCY='currency'
     ALLOCATION_PLOT_KIND_PIE='pie'
     ALLOCATION_PLOT_KIND_HISTOGRAM='histogram'
@@ -49,7 +50,10 @@ class Plot:
 
     ALLOCATION_COMPARISON_PLOT_BY_TICKER='ticker'
     ALLOCATION_COMPARISON_PLOT_BY_DIRECTORY='directory'
+    ALLOCATION_COMPARISON_PLOT_BY_PART='part'
 
+    ALLOCATION_OVER_TIME_PLOT_BY_DIRECTORY='directory'
+    ALLOCATION_OVER_TIME_PLOT_BY_PART='part'
     ALLOCATION_OVER_TIME_PLOT_KIND_PLOT='plot'
     ALLOCATION_OVER_TIME_PLOT_KIND_STACKED_PLOT='stacked_plot'
 
@@ -527,10 +531,11 @@ class Plot:
 
     def allocation_plot(self, by: str=ALLOCATION_PLOT_BY_TICKER, kind: str=ALLOCATION_PLOT_KIND_PIE, metric: str=ALLOCATION_PLOT_METRIC_INVESTED, max_slices: int=7, path_to_save_fig: str=None):
         """Portfolio allocation breakdown.
-        by: 'ticker', 'directory', or 'currency' (each position's own native currency - FX
-        exposure, e.g. how much of the portfolio is actually USD- vs. EUR-denominated,
-        independent of currency_to) - self.portfolio.distribution_by_ticker/_directory/_currency
-        (_current_value/_revenue).
+        by: 'ticker', 'directory', 'part' (the named groups of directories Portfolio was built
+        from), or 'currency' (each position's own native currency - FX exposure, e.g. how much
+        of the portfolio is actually USD- vs. EUR-denominated, independent of currency_to) -
+        self.portfolio.distribution_by_ticker/_directory/_part/_currency (_current_value/
+        _revenue).
         kind: 'pie' (donut) or 'histogram' (bar). metric='revenue' can go negative, which a pie
         can't represent - prefer 'histogram' there.
         metric: 'invested' (cost basis), 'current_value' (cost basis + unrealized gain), or
@@ -543,10 +548,12 @@ class Plot:
             distribution=getattr(self.portfolio, f'distribution_by_ticker{suffix}')
         elif by==self.ALLOCATION_PLOT_BY_DIRECTORY:
             distribution=getattr(self.portfolio, f'distribution_by_directory{suffix}')
+        elif by==self.ALLOCATION_PLOT_BY_PART:
+            distribution=getattr(self.portfolio, f'distribution_by_part{suffix}')
         elif by==self.ALLOCATION_PLOT_BY_CURRENCY:
             distribution=getattr(self.portfolio, f'distribution_by_currency{suffix}')
         else:
-            raise ValueError(f"Unknown allocation_plot by: {by!r} (expected {self.ALLOCATION_PLOT_BY_TICKER!r}, {self.ALLOCATION_PLOT_BY_DIRECTORY!r}, or {self.ALLOCATION_PLOT_BY_CURRENCY!r})")
+            raise ValueError(f"Unknown allocation_plot by: {by!r} (expected {self.ALLOCATION_PLOT_BY_TICKER!r}, {self.ALLOCATION_PLOT_BY_DIRECTORY!r}, {self.ALLOCATION_PLOT_BY_PART!r}, or {self.ALLOCATION_PLOT_BY_CURRENCY!r})")
 
         allocation=sorted(distribution.items(), key=lambda pair: pair[1], reverse=True)
         if len(allocation)>max_slices:
@@ -598,13 +605,15 @@ class Plot:
         A total value bar taller than its invested bar means the position did better than the
         portfolio as a whole, not necessarily that it gained in absolute terms.
         Money moved from one position into another still counts in both (each did hold it).
-        by: 'ticker' or 'directory'."""
+        by: 'ticker', 'directory' or 'part'."""
         if by==self.ALLOCATION_COMPARISON_PLOT_BY_TICKER:
             invested, total_value=self.portfolio.distribution_by_ticker_capital_invested, self.portfolio.distribution_by_ticker_capital_value
         elif by==self.ALLOCATION_COMPARISON_PLOT_BY_DIRECTORY:
             invested, total_value=self.portfolio.distribution_by_directory_capital_invested, self.portfolio.distribution_by_directory_capital_value
+        elif by==self.ALLOCATION_COMPARISON_PLOT_BY_PART:
+            invested, total_value=self.portfolio.distribution_by_part_capital_invested, self.portfolio.distribution_by_part_capital_value
         else:
-            raise ValueError(f"Unknown allocation_comparison_plot by: {by!r} (expected {self.ALLOCATION_COMPARISON_PLOT_BY_TICKER!r} or {self.ALLOCATION_COMPARISON_PLOT_BY_DIRECTORY!r})")
+            raise ValueError(f"Unknown allocation_comparison_plot by: {by!r} (expected {self.ALLOCATION_COMPARISON_PLOT_BY_TICKER!r}, {self.ALLOCATION_COMPARISON_PLOT_BY_DIRECTORY!r} or {self.ALLOCATION_COMPARISON_PLOT_BY_PART!r})")
 
         # Each distribution is already a % of its own metric's total, and both are plotted as-is:
         # dividing by total_capital_value makes the scale 1.0 (0.0 for an empty portfolio).
@@ -640,14 +649,16 @@ class Plot:
         fig.update_yaxes(showgrid=True)
         self._render(fig, path_to_save_fig)
 
-    def allocation_over_time_plot(self, kind: str=ALLOCATION_OVER_TIME_PLOT_KIND_PLOT, metric: str=ALLOCATION_PLOT_METRIC_INVESTED, max_slices: int=7, path_to_save_fig: str=None):
-        """Portfolio allocation by source directory, evolving over time - unlike allocation_plot's
-        current snapshot-only pie/bar, this shows how the mix has drifted.
-        By directory only, not by ticker: self.portfolio.sources_by_directory keeps each
+    def allocation_over_time_plot(self, kind: str=ALLOCATION_OVER_TIME_PLOT_KIND_PLOT, metric: str=ALLOCATION_PLOT_METRIC_INVESTED, max_slices: int=7, by: str=ALLOCATION_OVER_TIME_PLOT_BY_DIRECTORY, path_to_save_fig: str=None):
+        """Portfolio allocation by source directory or part, evolving over time - unlike
+        allocation_plot's current snapshot-only pie/bar, this shows how the mix has drifted.
+        By directory/part only, not by ticker: self.portfolio.sources_by_directory keeps each
         constructed source's own daily DataFrame, but Portfolio doesn't retain a per-ticker/
         symbol/account daily series - only each one's final lifetime totals
         (distribution_by_ticker).
-        kind: 'plot' - one line per directory (each its own %, sharing the 0 baseline) - reads
+        by: 'directory' (default) - one series per source directory; or 'part' - each part's
+        directories summed into one series (Portfolio's {part: {directory: type}} grouping).
+        kind: 'plot' - one line per directory/part (each its own %, sharing the 0 baseline) - reads
         individual trends precisely, but doesn't visually guarantee they sum to 100%. Or
         'stacked_plot' - a stacked area (each day's bands sum to 100%), more intuitive for
         composition but a middle band's own trend is distorted by whatever's stacked below it.
@@ -658,6 +669,9 @@ class Plot:
             raise ValueError(f"Unknown allocation_over_time_plot metric: {metric!r} (expected {self.ALLOCATION_PLOT_METRIC_INVESTED!r} or {self.ALLOCATION_PLOT_METRIC_CURRENT_VALUE!r})")
         if kind not in (self.ALLOCATION_OVER_TIME_PLOT_KIND_PLOT, self.ALLOCATION_OVER_TIME_PLOT_KIND_STACKED_PLOT):
             raise ValueError(f"Unknown allocation_over_time_plot kind: {kind!r} (expected {self.ALLOCATION_OVER_TIME_PLOT_KIND_PLOT!r} or {self.ALLOCATION_OVER_TIME_PLOT_KIND_STACKED_PLOT!r})")
+
+        if by not in (self.ALLOCATION_OVER_TIME_PLOT_BY_DIRECTORY, self.ALLOCATION_OVER_TIME_PLOT_BY_PART):
+            raise ValueError(f"Unknown allocation_over_time_plot by: {by!r} (expected {self.ALLOCATION_OVER_TIME_PLOT_BY_DIRECTORY!r} or {self.ALLOCATION_OVER_TIME_PLOT_BY_PART!r})")
 
         index=self.portfolio.data.index
         per_directory=dict()
@@ -674,18 +688,23 @@ class Plot:
             # (not yet funded) before it starts, ffill for any gap past its own last day.
             per_directory[dir]=value.reindex(index).ffill().fillna(0.0)
 
-        totals=sum(per_directory.values())
+        if by==self.ALLOCATION_OVER_TIME_PLOT_BY_PART:
+            per_group={part: sum(per_directory[dir] for dir in dirs) for part, dirs in self.portfolio.directories_by_part.items()}
+        else:
+            per_group=per_directory
+
+        totals=sum(per_group.values())
         # Guarded like Portfolio's own percentage fields - a never-funded stretch would otherwise
         # divide by 0.
-        percentages={dir: (series/totals*100.0).where(totals>0, 0.0) for dir, series in per_directory.items()}
+        percentages={name: (series/totals*100.0).where(totals>0, 0.0) for name, series in per_group.items()}
 
-        ordered_dirs=sorted(percentages, key=lambda dir: percentages[dir].iloc[-1], reverse=True)
-        if len(ordered_dirs)>max_slices:
-            kept_dirs, other_dirs=ordered_dirs[:max_slices], ordered_dirs[max_slices:]
-            other_series=sum(percentages[dir] for dir in other_dirs)
-            traces=[(dir, percentages[dir]) for dir in kept_dirs]+[('Other', other_series)]
+        ordered_names=sorted(percentages, key=lambda name: percentages[name].iloc[-1], reverse=True)
+        if len(ordered_names)>max_slices:
+            kept_names, other_names=ordered_names[:max_slices], ordered_names[max_slices:]
+            other_series=sum(percentages[name] for name in other_names)
+            traces=[(name, percentages[name]) for name in kept_names]+[('Other', other_series)]
         else:
-            traces=[(dir, percentages[dir]) for dir in ordered_dirs]
+            traces=[(name, percentages[name]) for name in ordered_names]
 
         colors=list(CATEGORICAL_COLORS[:len(traces)])
         if traces[-1][0]=='Other':

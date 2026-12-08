@@ -21,7 +21,7 @@ def build_single_stock_portfolio(make_source_dir, make_tickers_json, currency_to
         'dividend.csv': "date,isin,dividend\n2024-06-01,US0000000001,25.0\n",
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
-    return Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to=currency_to)
+    return Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to=currency_to)
 
 
 def test_twr_column_is_set_at_construction_from_held_market_value(make_source_dir, make_tickers_json):
@@ -63,7 +63,7 @@ def test_ter_figures_merge_across_sources_and_weight_by_the_whole_portfolio(make
     })
     tickers_json=make_tickers_json({"IE0000000001": "FUNDUSD", "US0000000001": "FAKEUSD"})
     ter_json=make_tickers_json({"IE0000000001": 0.2}, filename='ter.json')
-    portfolio=Portfolio({stock_dir: 'stock', bonds_dir: 'bonds'}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
+    portfolio=Portfolio({'main': {stock_dir: 'stock', bonds_dir: 'bonds'}}, tickers_json=tickers_json, currency_to='usd', ter_json=ter_json)
     stock=portfolio.sources_by_directory[stock_dir]
 
     assert portfolio.ter_by_ticker=={'FUNDUSD': 0.2, 'FAKEUSD': 0.0}
@@ -84,7 +84,7 @@ def test_ter_figures_without_a_stock_source_are_empty(make_source_dir):
         'interest_rate.csv': "date,rate\n01-2020,5.0\n",
         'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
     })
-    portfolio=Portfolio({bonds_dir: 'bonds'}, currency_to='PLN')
+    portfolio=Portfolio({'main': {bonds_dir: 'bonds'}}, currency_to='PLN')
     assert portfolio.ter_by_ticker=={}
     assert portfolio.weighted_ter==0.0
     assert Portfolio.TER_COST_COLUMN not in portfolio.data.columns
@@ -166,7 +166,7 @@ def test_distribution_by_currency_splits_across_two_stock_native_currencies(make
         "US0000000001": "FAKEUSD",
         "DE0000000002": "FAKEEUR",
     })
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
 
     # distribution_by_ticker is keyed by ticker (two entries); distribution_by_currency instead
     # groups those same two positions into just 'USD'/'EUR' - fewer keys than distribution_by_ticker
@@ -189,7 +189,7 @@ def test_distribution_by_currency_groups_same_currency_tickers_together(make_sou
         "US0000000001": "FAKEUSD",
         "US0000000003": "FAKEUSD2",
     })
-    portfolio=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
 
     # Two distinct tickers, both native-usd - distribution_by_ticker has two entries,
     # distribution_by_currency collapses them into one 'USD': 100.0 bucket.
@@ -212,7 +212,7 @@ def test_distribution_by_ticker_accumulates_same_isin_across_two_sources(make_so
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
     portfolio=Portfolio(
-        {stock_dir1: 'stock', stock_dir2: 'stock'},
+        {'broker_a': {stock_dir1: 'stock'}, 'broker_b': {stock_dir2: 'stock'}},
         tickers_json=tickers_json, currency_to='usd',
     )
 
@@ -238,7 +238,7 @@ def test_distribution_by_currency_multi_source_stock_and_bonds(make_source_dir, 
         'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
     })
 
-    portfolio=Portfolio({stock_dir: 'stock', bonds_dir: 'bonds'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock', bonds_dir: 'bonds'}}, tickers_json=tickers_json, currency_to='usd')
 
     # Every Polish retail bond is natively PLN (PolishRetailBonds.NATIVE_CURRENCY) regardless of
     # currency_to='usd' above - self.data/totals are converted to usd, but distribution_by_currency
@@ -264,7 +264,7 @@ def test_multi_source_portfolio_sums_stock_and_bonds(make_source_dir, make_ticke
         'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
     })
 
-    portfolio=Portfolio({stock_dir: 'stock', bonds_dir: 'bonds'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock', bonds_dir: 'bonds'}}, tickers_json=tickers_json, currency_to='usd')
 
     # Portfolio now passes its own currency down to PolishRetailBonds (Roadmap: apply currency
     # conversion to PolishRetailBonds) - read the bond's own USD-converted total directly instead
@@ -314,8 +314,8 @@ def test_profit_column_keeps_a_matured_bonds_realized_gain_but_drops_its_cost_ba
         'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
     })
 
-    stock_only=Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
-    mixed=Portfolio({stock_dir: 'stock', bonds_dir: 'bonds'}, tickers_json=tickers_json, currency_to='usd')
+    stock_only=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
+    mixed=Portfolio({'main': {stock_dir: 'stock', bonds_dir: 'bonds'}}, tickers_json=tickers_json, currency_to='usd')
 
     from Portfolio_calculator_library import PolishRetailBonds
     # 'usd', matching currency_to='usd' above - Portfolio now converts bonds through its own
@@ -368,7 +368,7 @@ def test_bank_account_source_is_wired_into_portfolio(make_source_dir):
         'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n"
                        f"{start.isoformat()},savings,1000.0,fixed,6.0,12,0.0\n",
     })
-    portfolio=Portfolio({account_dir: 'bank_account'})
+    portfolio=Portfolio({'main': {account_dir: 'bank_account'}})
     assert portfolio.total_money_invested==pytest.approx(1000.0)
     assert 'savings' in portfolio.distribution_by_ticker
     assert portfolio.distribution_by_directory[account_dir]==pytest.approx(100.0)
@@ -393,7 +393,7 @@ def test_commodity_and_crypto_tickers_json_are_threaded_through(make_source_dir,
     })
 
     portfolio=Portfolio(
-        {commodities_dir: 'commodities', crypto_dir: 'crypto'},
+        {'main': {commodities_dir: 'commodities', crypto_dir: 'crypto'}},
         commodity_tickers_json=commodity_tickers_path,
         crypto_tickers_json=crypto_tickers_path,
     )
@@ -415,7 +415,7 @@ def test_currency_fetches_are_deduplicated_across_sources_sharing_a_pair(make_so
                    "2024-01-15,bitcoin,0.1,40000.0,0.0\n",
     })
 
-    Portfolio({commodities_dir: 'commodities', crypto_dir: 'crypto'}, currency_to='pln')
+    Portfolio({'main': {commodities_dir: 'commodities', crypto_dir: 'crypto'}}, currency_to='pln')
 
     assert mock_yfinance.call_log.count('USDPLN=X')==1
 
@@ -427,9 +427,9 @@ def test_cache_dir_is_reused_across_portfolio_constructions(make_source_dir, mak
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
 
-    Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir)
+    Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir)
     calls_after_first=len(mock_yfinance.call_log)
-    Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir)
+    Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir)
     # The second construction should have been served entirely from cache_dir.
     assert len(mock_yfinance.call_log)==calls_after_first
 
@@ -441,9 +441,9 @@ def test_force_refresh_ignores_the_cache(make_source_dir, make_tickers_json, cac
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
 
-    Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir)
+    Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir)
     calls_after_first=len(mock_yfinance.call_log)
-    Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir, force_refresh=True)
+    Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd', cache_dir=cache_dir, force_refresh=True)
     assert len(mock_yfinance.call_log)>calls_after_first
 
 
@@ -527,7 +527,7 @@ def test_unknown_source_type_raises_instead_of_being_silently_dropped(make_sourc
     })
     tickers_json=make_tickers_json({"US0000000001": {"ticker": "FAKEUSD", "currency": "usd"}})
     with pytest.raises(ValueError, match="stocks"):
-        Portfolio({stock_dir: 'stocks'}, tickers_json=tickers_json)  # typo: 'stocks', not 'stock'
+        Portfolio({'main': {stock_dir: 'stocks'}}, tickers_json=tickers_json)  # typo: 'stocks', not 'stock'
 
 
 def test_simulate_benchmark_accepts_a_weighted_basket_across_asset_types(make_source_dir, make_tickers_json, mock_yfinance):
@@ -562,17 +562,18 @@ def build_two_ticker_portfolio(make_source_dir, make_tickers_json):
                     "2024-03-01,DE0000000002,5,60.0\n",
     })
     tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "DE0000000002": "FAKEEUR", "US9999999999": "NOTHELDUSD"})
-    return stock_dir, Portfolio({stock_dir: 'stock'}, tickers_json=tickers_json, currency_to='usd')
+    return stock_dir, Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
 
 
 def test_holdings_lists_every_stock_with_isin_ticker_currency_and_amounts(make_source_dir, make_tickers_json):
     stock_dir, portfolio=build_two_ticker_portfolio(make_source_dir, make_tickers_json)
     holdings=portfolio.holdings()
 
-    assert list(holdings.columns)==['isin', 'ticker', 'currency', 'directory', 'currently_invested', 'current_value']
+    assert list(holdings.columns)==['isin', 'ticker', 'currency', 'part', 'directory', 'currently_invested', 'current_value']
     assert list(holdings['isin'])==["US0000000001", "DE0000000002"]  # NOTHELDUSD isn't in any CSV
     assert list(holdings['ticker'])==["FAKEUSD", "FAKEEUR"]
     assert list(holdings['currency'])==["USD", "EUR"]  # each one's own native currency, uppercased
+    assert list(holdings['part'])==['main', 'main']
     assert list(holdings['directory'])==[stock_dir, stock_dir]
     held, sold=holdings.iloc[0], holdings.iloc[1]
     assert held['currently_invested']>0 and held['current_value']>0
@@ -583,10 +584,11 @@ def test_holdings_lists_every_stock_with_isin_ticker_currency_and_amounts(make_s
 def test_holdings_has_a_row_per_directory_when_a_stock_is_held_in_two(make_source_dir, make_tickers_json):
     dir_a=make_source_dir('broker_a', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,5,100.0,0.0\n"})
     dir_b=make_source_dir('broker_b', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-20,US0000000001,3,100.0,0.0\n"})
-    portfolio=Portfolio({dir_a: 'stock', dir_b: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+    portfolio=Portfolio({'part_a': {dir_a: 'stock'}, 'part_b': {dir_b: 'stock'}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
     holdings=portfolio.holdings()
 
     assert list(holdings['directory'])==[dir_a, dir_b]
+    assert list(holdings['part'])==['part_a', 'part_b']
     assert list(holdings['ticker'])==["FAKEUSD", "FAKEUSD"]
     assert holdings['current_value'].sum()==portfolio.total_current_value
     assert portfolio.ticker_by_isin=={"US0000000001": "FAKEUSD"}  # one entry, however many directories
@@ -594,12 +596,12 @@ def test_holdings_has_a_row_per_directory_when_a_stock_is_held_in_two(make_sourc
 
 def test_holdings_without_a_stock_source_is_empty_but_keeps_its_columns(make_source_dir):
     deposits=make_source_dir('bank', {'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n2024-01-01,main,1000.0,fixed,5.0,1,0.0\n"})
-    portfolio=Portfolio({deposits: 'bank_account'}, currency_to='usd')
+    portfolio=Portfolio({'main': {deposits: 'bank_account'}}, currency_to='usd')
 
     assert portfolio.ticker_by_isin=={}
     holdings=portfolio.holdings()
     assert holdings.empty
-    assert list(holdings.columns)==['isin', 'ticker', 'currency', 'directory', 'currently_invested', 'current_value']
+    assert list(holdings.columns)==['isin', 'ticker', 'currency', 'part', 'directory', 'currently_invested', 'current_value']
 
 
 def test_stock_ticker_resolves_an_isin_or_a_ticker_and_rejects_anything_else(make_source_dir, make_tickers_json):
@@ -617,10 +619,116 @@ def test_stock_transactions_merges_every_directory_holding_the_stock_by_date(mak
         'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,3,90.0,0.0\n",
         'sell.csv': "date,isin,amount_of_units,price_of_unit\n2024-03-01,US0000000001,1,110.0\n",
     })
-    portfolio=Portfolio({dir_a: 'stock', dir_b: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+    portfolio=Portfolio({'main': {dir_a: 'stock', dir_b: 'stock'}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
 
     for name in ("US0000000001", "FAKEUSD"):
         transactions=portfolio.stock_transactions(name)
         assert list(transactions.index)==[pd.Timestamp('2024-01-15'), pd.Timestamp('2024-02-01'), pd.Timestamp('2024-03-01')]
         assert list(transactions['state'])==['buy', 'buy', 'sell']
         assert list(transactions['price_of_unit'])==[90.0, 100.0, 110.0]
+
+
+PART_SUFFIXES=['', '_currently_invested', '_current_value', '_revenue', '_total_value', '_capital_invested', '_capital_value']
+
+
+def build_parts_portfolio(make_source_dir, make_tickers_json):
+    """Three parts: 'broker_a' (two stock directories), 'ike' (one), and 'closed' (a stock bought
+    and fully sold again)."""
+    dir_a1=make_source_dir('a1', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    dir_a2=make_source_dir('a2', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-20,US0000000002,5,100.0,0.0\n"})
+    dir_ike=make_source_dir('ike', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-02-01,US0000000003,20,100.0,0.0\n"})
+    dir_closed=make_source_dir('closed', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000004,10,100.0,0.0\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n2024-03-01,US0000000004,10,110.0\n",
+    })
+    tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "SECONDUSD", "US0000000003": "THIRDUSD", "US0000000004": "FOURTHUSD"})
+    sources={'broker_a': {dir_a1: 'stock', dir_a2: 'stock'}, 'ike': {dir_ike: 'stock'}, 'closed': {dir_closed: 'stock'}}
+    portfolio=Portfolio(sources, tickers_json=tickers_json, currency_to='usd')
+    return portfolio, sources
+
+
+def test_parts_group_their_directories_and_keep_the_order_given(make_source_dir, make_tickers_json):
+    portfolio, sources=build_parts_portfolio(make_source_dir, make_tickers_json)
+
+    assert portfolio.directories_by_part=={part: list(directories) for part, directories in sources.items()}
+    assert list(portfolio.directories_by_part)==['broker_a', 'ike', 'closed']
+    assert portfolio.part_by_directory=={directory: part for part, directories in sources.items() for directory in directories}
+    assert set(portfolio.sources_by_directory)==set(portfolio.part_by_directory)  # every directory is still its own source
+
+
+def test_distribution_by_part_is_the_sum_of_its_directories_for_every_metric(make_source_dir, make_tickers_json):
+    portfolio, _=build_parts_portfolio(make_source_dir, make_tickers_json)
+
+    for suffix in PART_SUFFIXES:
+        by_part=getattr(portfolio, f'distribution_by_part{suffix}')
+        by_directory=getattr(portfolio, f'distribution_by_directory{suffix}')
+        assert set(by_part)=={'broker_a', 'ike', 'closed'}
+        for part, directories in portfolio.directories_by_part.items():
+            assert by_part[part]==pytest.approx(sum(by_directory[directory] for directory in directories))
+        # Percentages of the whole portfolio: only 'revenue'-style sums can leave 100 by sign.
+        assert sum(by_part.values())==pytest.approx(100.0)
+
+
+def test_part_distribution_reflects_what_each_part_holds_and_a_sold_out_part_is_zero(make_source_dir, make_tickers_json):
+    portfolio, _=build_parts_portfolio(make_source_dir, make_tickers_json)
+
+    # Lifetime invested: broker_a 1000+500, ike 2000, closed 1000 -> of 4500.
+    assert portfolio.distribution_by_part['broker_a']==pytest.approx(100.0*1500/4500)
+    assert portfolio.distribution_by_part['ike']==pytest.approx(100.0*2000/4500)
+    assert portfolio.distribution_by_part['closed']==pytest.approx(100.0*1000/4500)
+    # Fully sold: nothing still held, so no share of what's currently invested or worth - a 0.0,
+    # not a missing key or a division error.
+    assert portfolio.distribution_by_part_currently_invested['closed']==0.0
+    assert portfolio.distribution_by_part_current_value['closed']==0.0
+    assert portfolio.distribution_by_part_revenue['closed']>0  # but it made money
+
+
+def test_parts_do_not_change_the_portfolio_wide_totals_or_tickers(make_source_dir, make_tickers_json):
+    portfolio, sources=build_parts_portfolio(make_source_dir, make_tickers_json)
+    flat_directories={directory: 'stock' for directories in sources.values() for directory in directories}
+    one_part=Portfolio({'everything': flat_directories}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "SECONDUSD", "US0000000003": "THIRDUSD", "US0000000004": "FOURTHUSD"}, filename='tickers2.json'), currency_to='usd')
+
+    assert portfolio.total_money_invested==one_part.total_money_invested
+    assert portfolio.total_current_value==one_part.total_current_value
+    assert portfolio.distribution_by_ticker==pytest.approx(one_part.distribution_by_ticker)
+    assert portfolio.data[Portfolio.PROFIT_COLUMN].equals(one_part.data[Portfolio.PROFIT_COLUMN])
+    assert one_part.distribution_by_part=={'everything': pytest.approx(100.0)}
+
+
+def test_old_flat_sources_format_raises_a_helpful_value_error(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    with pytest.raises(ValueError, match=r"Part .* must map to a dict .*not the older flat"):
+        Portfolio({stock_dir: 'stock'}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+
+
+def test_sources_that_is_not_a_dict_raises_value_error():
+    with pytest.raises(ValueError, match="sources must be a dict"):
+        Portfolio([('main', {'somewhere': 'stock'})])
+
+
+def test_an_empty_part_raises_value_error(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    with pytest.raises(ValueError, match="Part 'empty' has no directories"):
+        Portfolio({'main': {stock_dir: 'stock'}, 'empty': {}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+
+
+def test_a_directory_listed_under_two_parts_raises_value_error(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    with pytest.raises(ValueError, match="listed under both part 'a' and part 'b'"):
+        Portfolio({'a': {stock_dir: 'stock'}, 'b': {stock_dir: 'stock'}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+
+
+def test_sources_are_validated_before_any_price_is_fetched(make_source_dir, make_tickers_json, mock_yfinance):
+    stock_dir=make_source_dir('stocks', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    with pytest.raises(ValueError):
+        Portfolio({'good': {stock_dir: 'stock'}, 'bad': {'nowhere': 'stocks'}}, tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}), currency_to='usd')
+    assert mock_yfinance.call_log==[]  # the typo in the second part stopped everything, including the first part's fetch
+
+
+def test_from_csv_puts_the_directory_in_a_part_named_after_its_folder(make_source_dir, make_tickers_json):
+    from pathlib import Path
+    stock_dir=make_source_dir('mybroker', {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n"})
+    portfolio=Portfolio.from_csv(stock_dir, 'stock', tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"}))
+
+    assert portfolio.directories_by_part=={Path(stock_dir).name: [stock_dir]}
+    assert portfolio.distribution_by_part=={Path(stock_dir).name: pytest.approx(100.0)}

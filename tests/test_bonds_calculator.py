@@ -1206,7 +1206,7 @@ def test_no_dividend_column_bonds_realized_profit_does_not_leak_into_portfolios_
         f"{matured_start.isoformat()},OTS0826,1,0.0,2.0,False\n"
     ))
 
-    portfolio=Portfolio({stock_dir: 'stock', bonds_dir: 'bonds'}, tickers_json=tickers_json, currency_to='usd')
+    portfolio=Portfolio({'main': {stock_dir: 'stock', bonds_dir: 'bonds'}}, tickers_json=tickers_json, currency_to='usd')
 
     from Portfolio_calculator_library import PolishRetailBonds as PRB
     assert not hasattr(PRB, 'DIVIDEND_COLUMN')

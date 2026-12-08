@@ -83,12 +83,14 @@ The single seam every `yfinance` price-history fetch goes through — `Stock`/`C
 
 Combines one or more `Stock`/`PolishRetailBonds`/`Commodity`/`Crypto`/`BankAccount` sources into a single portfolio-level DataFrame.
 
+- `sources` is `{part: {directory: source type}}` — each *part* is a named group of source directories (one broker, one account, one goal, ...), each directory mapped to `'stock'`, `'bonds'`, `'commodities'`, `'crypto'` or `'bank_account'`, e.g. `{"broker_a": {"data/a_stocks": "stock", "data/a_bonds": "bonds"}, "ike": {"data/ike": "stock"}}`. It is validated before anything is fetched: a part that isn't a non-empty dict (the older flat `{directory: source type}` shape included), an unknown source type, or a directory listed under two parts (it would be counted twice) raises `ValueError`. Parts only group the reporting — `self.data` and the ticker/currency allocations are still one portfolio across all of them
+- `directories_by_part`/`part_by_directory` — which directories belong to which part, in the order given; `distribution_by_part` and its `_currently_invested`/`_current_value`/`_revenue`/`_total_value`/`_capital_invested`/`_capital_value` variants — each part's share of the whole portfolio (%), the sum of its directories' own figures. A part that is fully sold out keeps its key at 0.0 for the held/current-value metrics
 - builds and sums per-instrument DataFrames (`Money_invested`, `Profit_without_dividends`, `Profit`, `Profit_without_realized`, `Profit_excluding_dividends`) across every source, regardless of asset type
 - `Profit_without_dividends`, despite the name, is the *unrealized* component only — current market value of what's still held minus its cost basis (`total_current_value`/`distribution_by_ticker_current_value` are built on it) — so it excludes realized profit too, not just dividends. The two columns below spell out each of the other three combinations
 - `Profit_without_realized` — profit still attributable to positions as they stand today: unrealized gain on whatever's still held plus dividends collected along the way, excluding gain/loss already locked in by a sell
 - `Profit_excluding_dividends` — the literal complement of `Profit_without_dividends`'s name: unrealized gain plus realized gain/loss, excluding only dividends
 - Both are always present (unlike `Dividend` below), since every source contributes them — for `BankAccount`, which doesn't track a separate realized-profit stream, both simply equal `Profit`/`Profit_without_dividends` respectively; for `Commodity`/`Crypto`/`PolishRetailBonds`, which pay no dividends, `Profit_excluding_dividends` is a no-op equal to `Profit` and `Profit_without_realized` equals `Profit_without_dividends`
-- allocation by ticker/directory/currency, by amount invested (cost basis), by amount *currently* invested, by current market value (cost basis still held plus unrealized gain), by total value (cost basis still held plus every gain ever made, realized included), or by revenue (each position's share of total portfolio gains — can be negative for a losing position)
+- allocation by ticker/directory/part/currency, by amount invested (cost basis), by amount *currently* invested, by current market value (cost basis still held plus unrealized gain), by total value (cost basis still held plus every gain ever made, realized included), or by revenue (each position's share of total portfolio gains — can be negative for a losing position)
 - `distribution_by_currency`/`_current_value`/`_revenue` — allocation by each position's own *native* currency (a US stock's `usd`, a Polish bond's `PLN`, ...), always populated (no flag needed, unlike `include_native_currency` below) — answers "how much of my portfolio is actually USD- vs. EUR- vs. PLN-denominated", independent of `currency_to` (the single currency `self.data`/totals are already converted to and summed in)
 - `total_money_currently_invested`/`distribution_by_directory`/`_ticker`/`_currency_currently_invested` — the same allocation-by-amount-invested figures as `total_money_invested`/`distribution_by_directory`/`_ticker`/`_currency`, but by cost basis of what's actually still held today rather than lifetime-gross-ever-bought/deposited/issued. Every source (`Stock`/`Commodity`/`Crypto` sells, `PolishRetailBonds` maturity/cancellation, `BankAccount` withdrawals) tracks both figures independently, and they diverge once anything's actually been sold/matured/cancelled/withdrawn (a fully-closed-out position drops to 0% here, while the lifetime figure keeps its historical share) — see the Distribution metrics section below
 - `total_value`/`distribution_by_directory`/`_ticker`/`_currency_total_value` — allocation by `Money_invested + Profit`: cost basis still held plus every gain ever made on it (unrealized, dividends, realized). Unlike `_current_value`, a sold/matured/cancelled position keeps its realized gain here instead of dropping to 0%. `Portfolio`-only — see "Total value" in the Distribution metrics section below
@@ -98,7 +100,7 @@ Combines one or more `Stock`/`PolishRetailBonds`/`Commodity`/`Crypto`/`BankAccou
 - shows a `tqdm` progress bar while fetching, sized to the actual number of tickers/bond directories up front
 - optional `max_workers` (default 4) — passed through to every `Stock`/`Commodity`/`Crypto` source, each fetching its own tickers/symbols on a bounded thread pool instead of one at a time (see `concurrency_library.Concurrency` above); `max_workers=1` restores the old, fully sequential behavior
 - `sources_by_directory` — each constructed source instance, keyed by its own directory, kept around (unlike every `distribution_by_directory*` dict above, a single lifetime/current total) so `Plot.allocation_over_time_plot` can read each source's own daily DataFrame
-- `ticker_by_isin`/`holdings()` — the list of stocks/ETFs in the portfolio. `ticker_by_isin` is `{isin: ticker}` across every `Stock` source; `holdings()` returns a DataFrame with one row per (source directory, ISIN): `isin`, `ticker`, `currency` (the ticker's own native currency), `directory`, `currently_invested` and `current_value` (Decimal, in `currency_to`; both 0 for a fully sold position). Empty without a `Stock` source — only stocks/ETFs have ISINs, so commodities, crypto, bonds and bank accounts aren't listed. `stock_ticker(name)` resolves an ISIN or ticker to its ticker (`ValueError` listing the valid ones otherwise); `stock_transactions(name)` returns that stock's recorded buys/sells across every directory holding it
+- `ticker_by_isin`/`holdings()` — the list of stocks/ETFs in the portfolio. `ticker_by_isin` is `{isin: ticker}` across every `Stock` source; `holdings()` returns a DataFrame with one row per (source directory, ISIN): `isin`, `ticker`, `currency` (the ticker's own native currency), `part`, `directory`, `currently_invested` and `current_value` (Decimal, in `currency_to`; both 0 for a fully sold position). Empty without a `Stock` source — only stocks/ETFs have ISINs, so commodities, crypto, bonds and bank accounts aren't listed. `stock_ticker(name)` resolves an ISIN or ticker to its ticker (`ValueError` listing the valid ones otherwise); `stock_transactions(name)` returns that stock's recorded buys/sells across every directory holding it
 - `calculate_irr()` — incremental Newton's-method internal rate of return (money-weighted): how *your own money* did, the timing of your deposits and withdrawals included. Stored as the cumulative return since the start (`Irr`, %), not an annual rate
 - optional `ter_json` — passed through to every `Stock` source (see `Stock` above). Adds the merged `ter_by_ticker`/`ter_cost_per_year_by_ticker`/`total_ter_cost_per_year`, a `Ter_cost` column (absent without a `Stock` source), and `weighted_ter`: yearly fund fees as a % of the whole portfolio's current value — bonds, bank accounts, single stocks and other non-fund holdings count at 0%
 - `Twr` column — time-weighted return (cumulative %, since the start), set on `self.data` at construction (no `calculate_irr()` needed): how *the investments* did, regardless of when money went in or out — the usual basis for comparing against an index or a fund. Each day's return is that day's change in `Profit` divided by the market value held the day before plus any money added that day; deposits, withdrawals, sells and maturities never count as gains or losses. A `Twr` clearly above `Irr` means your contribution timing cost you money
@@ -151,9 +153,9 @@ Charts for a constructed `Portfolio`, built entirely on `plotly`:
 - `ter_plot(kind='ticker')` — fund fees from `ter_json`: `kind='ticker'` shows each fund's TER as a bar (highest first, labeled with its estimated yearly cost, the portfolio's weighted TER in the title); `kind='cost'` shows estimated fees paid so far over time
 - `period_return_bar_plot` — rolling daily return, colored by sign
 - `rolling_return_plot` — rolling annualized return (%) over a trailing window, as a line - a window's profit gain over money invested at the window's start, scaled to a year
-- `allocation_plot` — portfolio allocation by ticker, by source directory, or by native currency (FX exposure), as a pie or bar chart, by amount invested, current market value, or revenue
-- `allocation_comparison_plot` — grouped bar chart comparing money invested against what it turned into (invested + revenue), side by side per ticker/directory. Invested is capital invested (money recycled within a position isn't counted twice). Each bar is a % of its own total (invested bars of total capital invested, total value bars of total capital value), so each set sums to 100% and a total value bar taller than its invested bar means the position did better than the portfolio as a whole. Closed positions are shown against what was put into them
-- `allocation_over_time_plot` — portfolio allocation by source directory, evolving over time, as overlaid lines or a stacked area, by amount invested or current market value. By directory only, not by ticker — `Portfolio` only retains each source's own daily DataFrame at the directory level (`sources_by_directory`), not a daily series per ticker/symbol/account
+- `allocation_plot` — portfolio allocation by ticker, by source directory, by part, or by native currency (FX exposure), as a pie or bar chart, by amount invested, current market value, or revenue
+- `allocation_comparison_plot` — grouped bar chart comparing money invested against what it turned into (invested + revenue), side by side per ticker/directory/part. Invested is capital invested (money recycled within a position isn't counted twice). Each bar is a % of its own total (invested bars of total capital invested, total value bars of total capital value), so each set sums to 100% and a total value bar taller than its invested bar means the position did better than the portfolio as a whole. Closed positions are shown against what was put into them
+- `allocation_over_time_plot(by='directory')` — portfolio allocation by source directory (or, with `by='part'`, by part — each part's directories summed), evolving over time, as overlaid lines or a stacked area, by amount invested or current market value. By directory/part only, not by ticker — `Portfolio` only retains each source's own daily DataFrame at the directory level (`sources_by_directory`), not a daily series per ticker/symbol/account
 
 ### 🪙 `commodity_calculator_library.Commodity`
 
@@ -209,7 +211,8 @@ Every calculator (`Stock`/`Commodity`/`Crypto`/`PolishRetailBonds`/`BankAccount`
 
 For every asset class, the first two columns coincide until something's actually been sold/matured/cancelled/withdrawn — at that point only the "amount currently invested" column drops, while "amount ever invested" keeps that position's full historical share (a fully-sold `Stock` ticker, a matured `PolishRetailBonds` type, or a fully-withdrawn `BankAccount` account all behave the same way here).
 
-`Portfolio` builds its own three dict families on top of the tables above, not by re-deriving them from scratch:
+`Portfolio` builds its own four dict families on top of the tables above, not by re-deriving them from scratch:
+- `distribution_by_part*` — one entry per part (a named group of source directories, see `sources` above): the sum of that part's directories' absolute amounts, normalized to a percentage of the whole portfolio.
 - `distribution_by_directory*` — one entry per source directory, value = that source's own `total_money_invested`/`total_money_currently_invested`/`total_current_value`/`total_revenue` (the class-level totals the table above rolls up into), not broken down further by ticker.
 - `distribution_by_ticker*` — each source's own already-computed per-ticker dict (the table above) is re-expanded back to an absolute amount and summed across every source that happens to share the same ticker/type/account key, then the combined total is renormalized to a percentage of the whole portfolio.
 - `distribution_by_currency*` — the same merge as `distribution_by_ticker*` above, but grouped by each holding's own *native* currency instead of its ticker key. `BankAccount` never contributes here — it has no per-ticker native currency to look up (everything is assumed to already be in one currency), so a `BankAccount`-only portfolio's `distribution_by_currency*` dicts stay empty.
@@ -312,12 +315,22 @@ from Portfolio_calculator_library import Portfolio, Plot
 # or deposit.csv plus an optional withdrawal.csv (bank_account — deposit.csv also carries each
 # account's rate_type/rate/capitalization_months/tax; interest_rate.csv is only read for a
 # "variable" rate_type account, daily date,rate rows rather than bonds' monthly ones).
+#
+# sources is {part: {directory: source type}}: a part is a named group of directories (one
+# broker, one account, one goal, ...). Parts only group the reporting - the portfolio itself is
+# still one merged DataFrame - and give you distribution_by_part*, allocation_plot(by="part"), etc.
 sources = {
-    "data/stocks": "stock",
-    "data/bonds": "bonds",
-    "data/commodities": "commodities",
-    "data/crypto": "crypto",
-    "data/bank_accounts": "bank_account",
+    "broker": {
+        "data/stocks": "stock",
+        "data/bonds": "bonds",
+    },
+    "alternatives": {
+        "data/commodities": "commodities",
+        "data/crypto": "crypto",
+    },
+    "savings": {
+        "data/bank_accounts": "bank_account",
+    },
 }
 
 # tickers.json maps each ISIN to its yfinance ticker, e.g.
@@ -378,6 +391,8 @@ plot.revenue_plot(include_dividends=False)
 plot.allocation_plot(by="ticker", kind="pie", metric="current_value")
 plot.allocation_plot(by="ticker", kind="histogram", metric="revenue")
 plot.allocation_comparison_plot(by="ticker")
+plot.allocation_plot(by="part", kind="pie", metric="current_value")  # share of each part (broker/alternatives/savings)
+plot.allocation_over_time_plot(by="part", kind="stacked_plot")
 plot.ticker_price_plot("US0000000001")  # a stock's price with its buys/sells marked (ISIN or ticker)
 plot.ticker_price_plot("US0000000001", start_date="2024-01-01", end_date="2024-06-30")  # just that window
 
@@ -426,7 +441,7 @@ See `requirements.txt`/`pyproject.toml` for exact version bounds.
 ## Use cases
 
 - tracking your own investment portfolio across stocks, ETFs, treasury bonds, commodities, crypto, and bank accounts
-- comparing performance across brokers/accounts by treating each as a separate source directory
+- comparing allocation across brokers/accounts by grouping each one's source directories into a part
 - computing IRR and rolling returns instead of relying on a broker's own reporting
 - building custom charts or reports on top of one merged portfolio DataFrame
 
