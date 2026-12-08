@@ -1,50 +1,51 @@
 """
-Generuje raport PDF z najważniejszymi informacjami o portfelu zbudowanym przez
+Generates a PDF report with the key information about a portfolio built by
 Portfolio_calculator_library.
 
-Raport (A4) ma dwie wersje: prostą (detail='simple', domyślna) i rozszerzoną
-(detail='advanced'). Wersja prosta zawiera:
-  1. Podsumowanie  - wartość, zysk, TWR, IRR, rozbicie zysku, maks. obsunięcie, wykresy wartości i zysku.
-  2. Struktura     - alokacja wg rodzaju aktywów, waluty i instrumentu oraz zysk na instrument.
-  3. Pozycje       - tabela każdego instrumentu (wartość, udział, zysk, zwrot); dzieli się na kolejne strony.
-  4. Wyniki        - TWR/IRR w czasie (opcjonalnie vs benchmark), obsunięcia, miesięczna mapa zwrotów, tabela roczna.
-  5. Dochód i koszty - wpłaty netto, dywidendy, zysk zrealizowany vs niezrealizowany, TER oraz objaśnienia.
+The report (A4) comes in two versions: simple (detail='simple', the default) and advanced
+(detail='advanced'). The simple version contains:
+  1. Summary           - value, profit, TWR, IRR, profit breakdown, max drawdown, value and profit charts.
+  2. Structure         - allocation by asset type, currency and instrument, and profit per instrument.
+  3. Positions         - a table of every instrument (value, share, profit, return); continues over further pages.
+  4. Performance       - TWR/IRR over time (optionally vs a benchmark), drawdowns, a monthly return heatmap, a yearly table.
+  5. Income and costs  - net contributions, dividends, realized vs unrealized profit, TER and explanations.
 
-Wersja rozszerzona dodaje po nich: wyniki w okresach i miesiąc po miesiącu, analizę ryzyka i
-obsunięć, porównanie z benchmarkiem (gdy podany), porównanie źródeł i stronę dla każdego z nich,
-notowania akcji/ETF z transakcjami, szczegóły dochodu, historię transakcji i metodologię
-(strony z notowaniami pobierają dane z yfinance).
+The advanced version adds after them: results by period and month by month, risk and drawdown
+analysis, a comparison with the benchmark (when given), a comparison of sources and a page for each
+of them, stock/ETF prices with transactions, income details, the transaction history and the
+methodology (the price pages download data from yfinance).
 
-Język raportu wybiera argument language: 'en' (domyślnie) albo 'pl'; w linii poleceń --language.
-Dotyczy tekstów w PDF-ie, formatu liczb (1,234.56 albo 1 234,56) i nazw miesięcy. Komunikaty konsoli
-i pomoc linii poleceń pozostają po polsku.
+The report language is chosen with the language argument: 'en' (the default) or 'pl'; on the command
+line, --language. It covers the texts in the PDF, the number format (1,234.56 or 1 234,56) and the
+month names. Console messages and the command-line help stay in Polish.
 
-Wykresy rysuje matplotlib (już zainstalowany w środowisku; biblioteka sama używa plotly, ale jego
-statyczny eksport do PDF wymagałby dodatkowo `kaleido`). Zależności: `pip install matplotlib`.
+The charts are drawn with matplotlib (already installed in the environment; the library itself uses
+plotly, but exporting that to a static PDF would additionally need `kaleido`). Dependency: `pip install matplotlib`.
 
-Skrypt leży obok katalogu Portfolio_calculator_library (nie w środku). Użycie z linii poleceń
-(z dowolnego miejsca - skrypt sam dodaje swój katalog do sys.path, żeby pakiet dał się zaimportować):
+The script sits next to the Portfolio_calculator_library directory (not inside it). Command-line usage
+(from anywhere - the script adds its own directory to sys.path so that the package can be imported):
 
     python generate_report.py ^
         --source broker=data/stocks=stock --source broker=data/bonds=bonds --source bank=data/bank=bank_account ^
         --tickers tickers.json --ter ter.json --currency USD ^
-        --benchmark SPY --cache-dir .portfolio_cache --output raport.pdf
+        --benchmark SPY --cache-dir .portfolio_cache --output report.pdf
 
-    --source ma postać CZĘŚĆ=KATALOG=TYP: część to nazwana grupa katalogów (broker, konto, ...), tak jak
-    klucz pierwszego poziomu w `sources` Portfolio. Kilka katalogów tej samej części = ta sama nazwa.
-    Samo KATALOG=TYP też działa - część dostaje wtedy nazwę ostatniego folderu ścieżki.
+    --source has the form PART=DIRECTORY=TYPE (shown as CZĘŚĆ=KATALOG=TYP in --help): a part is a named
+    group of directories (a broker, an account, ...), like the first-level key of Portfolio's `sources`.
+    Several directories of the same part share its name. A bare DIRECTORY=TYPE also works - the part is
+    then named after the last folder of the path.
 
-    Wersja rozszerzona: dodaj --detail advanced (opcjonalnie --risk-free 5.0, --no-price-charts).
-    Raport po polsku: dodaj --language pl (domyślnie jest po angielsku).
+    Advanced version: add --detail advanced (optionally --risk-free 5.0, --no-price-charts).
+    Report in Polish: add --language pl (the default is English).
 
-Użycie z kodu:
+Usage from code:
 
     from Portfolio_calculator_library import Portfolio
     from generate_report import build_report
     portfolio = Portfolio({"broker": {"data/stocks": "stock"}}, tickers_json="tickers.json", currency_to="usd")
-    build_report(portfolio, "raport.pdf", benchmark=portfolio.simulate_benchmark("SPY"), benchmark_name="SPY")
-    build_report(portfolio, "raport_rozszerzony.pdf", detail="advanced", cache_dir=".portfolio_cache")
-    build_report(portfolio, "raport_pl.pdf", language="pl")
+    build_report(portfolio, "report.pdf", benchmark=portfolio.simulate_benchmark("SPY"), benchmark_name="SPY")
+    build_report(portfolio, "report_advanced.pdf", detail="advanced", cache_dir=".portfolio_cache")
+    build_report(portfolio, "report_pl.pdf", language="pl")
 """
 
 import argparse
@@ -55,9 +56,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-# Moduły biblioteki używają importów względnych, więc muszą być ładowane jako pakiet
-# `Portfolio_calculator_library` - jego katalog nadrzędny musi być na sys.path. Ten skrypt leży
-# właśnie w tym katalogu (obok folderu Portfolio_calculator_library), więc wystarczy jego własny katalog.
+# The library modules use relative imports, so they must be loaded as the package
+# `Portfolio_calculator_library` - its parent directory must be on sys.path. This script sits
+# right in that directory (next to the Portfolio_calculator_library folder), so its own directory is enough.
 PACKAGE_PARENT=str(Path(__file__).resolve().parent)
 if PACKAGE_PARENT not in sys.path:
     sys.path.insert(0, PACKAGE_PARENT)
@@ -80,7 +81,7 @@ from Portfolio_calculator_library.calculator_mixins import IrrMixin, twr_percent
 from Portfolio_calculator_library.plot_library import CATEGORICAL_COLORS, COLOR_GOOD, COLOR_CRITICAL, COLOR_OTHER
 
 # --------------------------------------------------------------------------------------------
-# Stałe wyglądu i etykiety
+# Appearance constants and labels
 # --------------------------------------------------------------------------------------------
 
 A4_INCHES=(8.27, 11.69)
@@ -92,7 +93,7 @@ ACCENT='#1f3a5f'
 MARGIN=0.06
 CONTENT_WIDTH=1.0-2*MARGIN
 
-# (klasa źródła, etykieta angielska, etykieta polska)
+# (source class, English label, Polish label)
 ASSET_TYPE_LABELS=(
     (Stock, 'Stocks and ETFs', 'Akcje i ETF'),
     (PolishRetailBonds, 'Polish retail bonds', 'Obligacje detaliczne'),
@@ -112,7 +113,7 @@ MONTH_LABELS={
     LANGUAGE_EN: ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'),
     LANGUAGE_PL: ('sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'),
 }
-# Tylko wersja rozszerzona.
+# Advanced version only.
 TRADING_DAYS=252
 ROLLING_WINDOW_DAYS=91
 ROLLING_VOLATILITY_OBSERVATIONS=63
@@ -120,21 +121,21 @@ MIN_RISK_OBSERVATIONS=20
 MIN_WEEKS_FOR_CORRELATION=12
 MONTHS_PER_PAGE=36
 TRANSACTIONS_PER_PAGE=40
-# Najwięcej znaków w jednowierszowym podtytule (szerokość strony przy czcionce 7,8 pt).
+# Maximum number of characters in a one-line subtitle (page width at a 7.8 pt font).
 SUBTITLE_MAX_CHARS=125
 SOURCES_PER_TABLE=14
 PRICE_CHARTS_PER_PAGE=6
-# Poniżej tej liczby dni historii miary ryzyka dostają ostrzeżenie na stronie, na której są pokazane.
+# Below this many days of history, risk measures get a warning on the page where they are shown.
 SHORT_HISTORY_DAYS=365
-# Wykresy kroczące z 3 miesięcy pokazują coś sensownego dopiero od około pół roku historii.
+# Rolling 3-month charts show something meaningful only from about half a year of history.
 MIN_ROLLING_HISTORY_DAYS=182
 DASH='–'
 WARNING='#9a5b00'
-# Różnica TWR i IRR (w punktach procentowych), od której raport ją objaśnia.
+# Gap between TWR and IRR (in percentage points) from which the report explains it.
 MIN_RETURN_GAP=1.0
-# Strata w dniach zakupu surowców (% zapłaconej kwoty), od której raport o niej informuje.
+# Loss on commodity purchase days (% of the amount paid) from which the report mentions it.
 MIN_BUY_DAY_LOSS=1.0
-# Licznik celu (tylko wersja rozszerzona): domyślnie 1 mln USD.
+# Goal tracker (advanced version only): 1 million USD by default.
 DEFAULT_GOAL=1_000_000.0
 DEFAULT_GOAL_CURRENCY='USD'
 GOAL_SCENARIO_RETURNS=(3.0, 6.0, 9.0)
@@ -144,23 +145,23 @@ GOAL_CHART_MAX_MONTHS=12*40
 
 
 # --------------------------------------------------------------------------------------------
-# Język raportu
+# Report language
 # --------------------------------------------------------------------------------------------
 
-# Aktywny język. Ustawia go build_report (using_language) na czas budowy i zapisu PDF. Teksty są
-# składane także leniwie - formatery osi liczą się dopiero przy zapisie strony - więc kontekst
-# musi obejmować zapis, nie tylko budowę stron.
+# Active language. build_report sets it (using_language) for the duration of the build and the PDF write.
+# Texts are also assembled lazily - the axis formatters run only when a page is saved - so the
+# context must cover the write, not just the building of the pages.
 _language=DEFAULT_LANGUAGE
 
 
 def tr(english: str, polish: str) -> str:
-    """Tekst w aktywnym języku raportu; oba warianty stoją obok siebie w miejscu użycia."""
+    """Text in the active report language; both variants sit side by side where they are used."""
     return polish if _language==LANGUAGE_PL else english
 
 
 @contextmanager
 def using_language(language: str):
-    """Ustawia język raportu na czas bloku i przywraca poprzedni. ValueError dla nieznanego języka."""
+    """Sets the report language for the duration of the block and restores the previous one. ValueError for an unknown language."""
     global _language
     if language not in LANGUAGES:
         raise ValueError(f"Nieznany język raportu {language!r} (dozwolone: {', '.join(LANGUAGES)}).")
@@ -185,7 +186,7 @@ def other_label() -> str:
 
 
 # --------------------------------------------------------------------------------------------
-# Formatowanie liczb (en: 1,234.56; pl: spacja jako separator tysięcy i przecinek dziesiętny)
+# Number formatting (en: 1,234.56; pl: a space as the thousands separator and a decimal comma)
 # --------------------------------------------------------------------------------------------
 
 def fmt_number(value: float, decimals: int=2, signed: bool=False) -> str:
@@ -208,20 +209,20 @@ def sign_color(value: float) -> str:
 
 
 # --------------------------------------------------------------------------------------------
-# Obliczenia - osobno od rysowania, żeby dało się je testować i używać bez PDF
+# Calculations - separate from drawing, so they can be tested and used without a PDF
 # --------------------------------------------------------------------------------------------
 
 def _float_series(data: pd.DataFrame, column: str) -> pd.Series:
-    """Kolumna Decimal (kwoty) albo float -> float; brakująca kolumna (np. Dividend bez źródła
-    Stock) -> same zera."""
+    """A Decimal (money) or float column -> float; a missing column (e.g. Dividend without a Stock
+    source) -> all zeros."""
     if column in data.columns:
         return data[column].astype(float)
     return pd.Series(0.0, index=data.index)
 
 
 def _annualized(total_percent: float, days: int):
-    """Roczna stopa z łącznej (CAGR); None dla okresu krótszego niż rok - ekstrapolacja na rok
-    z kilku tygodni wprowadzałaby tylko w błąd."""
+    """Annual rate from the total (CAGR); None for a period shorter than a year - extrapolating
+    a few weeks to a year would only mislead."""
     if days<365 or total_percent<=-100.0 or not np.isfinite(total_percent):
         return None
     return ((1.0+total_percent/100.0)**(365.0/days)-1.0)*100.0
@@ -232,8 +233,8 @@ def _reindexed(series: pd.Series, index: pd.Index) -> pd.Series:
 
 
 def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
-    """Wszystkie liczby raportu w jednym słowniku. Wywołuje portfolio.calculate_irr(), jeśli
-    jeszcze nie było liczone (dopisuje kolumny do portfolio.data - to normalne zachowanie biblioteki)."""
+    """All the report's numbers in one dictionary. Calls portfolio.calculate_irr() if it has not been
+    computed yet (it adds columns to portfolio.data - normal library behaviour)."""
     if Portfolio.IRR_COLUMN not in portfolio.data.columns:
         portfolio.calculate_irr()
     data=portfolio.data
@@ -248,7 +249,7 @@ def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
     twr=_float_series(data, Portfolio.TWR_COLUMN)
     irr=_float_series(data, Portfolio.IRR_COLUMN)
 
-    # Pierwszy wiersz to sztuczny "dzień zerowy" dodany przez Portfolio - okres liczymy od następnego.
+    # The first row is the artificial "day zero" added by Portfolio - the period is counted from the next one.
     start=data.index[1]
     end=data.index[-1]
     days=(end-start).days
@@ -307,7 +308,7 @@ def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
 
 
 def _value_by_asset_type(portfolio: Portfolio) -> dict:
-    """Bieżąca wartość zsumowana wg rodzaju aktywów (po klasie źródła, nie po nazwie katalogu)."""
+    """Current value summed by asset type (by the source's class, not by the directory name)."""
     totals=dict()
     for source in portfolio.sources_by_directory.values():
         label=_asset_label(source)
@@ -316,10 +317,10 @@ def _value_by_asset_type(portfolio: Portfolio) -> dict:
 
 
 def buy_day_result(source, money_invested: pd.Series, profit: pd.Series):
-    """(wynik, zapłacona kwota) źródła surowców w dniach zakupu, z jego dziennych serii w walucie
-    raportu; None dla innych źródeł. Surowce kupuje się po cenie sprzedawcy, a wycenia po rynkowej,
-    więc różnica staje się stratą w dniu zakupu. Przy dokupieniu wynik dnia zawiera też zmianę
-    ceny wcześniej posiadanych jednostek."""
+    """(result, amount paid) of a commodity source on purchase days, from its daily series in the
+    report currency; None for other sources. Commodities are bought at the dealer's price and valued
+    at the market price, so the difference becomes a loss on the purchase day. When buying more, the
+    day's result also includes the price change of the units already held."""
     if not isinstance(source, Commodity):
         return None
     buys=source.dataframe[source.dataframe[source.SOURCE_TYPE_COLUMN]=='buy']
@@ -329,7 +330,7 @@ def buy_day_result(source, money_invested: pd.Series, profit: pd.Series):
 
 
 def _commodity_buy_days(portfolio: Portfolio):
-    """Suma buy_day_result po wszystkich źródłach surowców albo None, gdy ich nie ma."""
+    """Sum of buy_day_result over all commodity sources, or None when there are none."""
     index=portfolio.data.index
     results=list()
     for source in portfolio.sources_by_directory.values():
@@ -343,7 +344,7 @@ def _commodity_buy_days(portfolio: Portfolio):
 
 
 def buy_day_note(buy_days, currency: str):
-    """Zdanie o stracie w dniach zakupu surowców albo None, gdy nie ma o czym pisać."""
+    """A sentence about the loss on commodity purchase days, or None when there is nothing to say."""
     if buy_days is None:
         return None
     result, paid=buy_days
@@ -358,7 +359,7 @@ def buy_day_note(buy_days, currency: str):
 
 
 def return_gap_note(twr: float, irr: float):
-    """Objaśnienie różnicy między TWR a IRR albo None, gdy są zbliżone."""
+    """An explanation of the gap between TWR and IRR, or None when they are close."""
     if not np.isfinite(irr) or abs(irr-twr)<MIN_RETURN_GAP:
         return None
     higher=irr>twr
@@ -385,9 +386,9 @@ def _asset_label(source) -> str:
 
 
 def build_positions(portfolio: Portfolio) -> list:
-    """Jeden wiersz na instrument (ticker / kod obligacji / konto), kwoty odtworzone z procentów
-    w distribution_by_ticker_* i sum portfela - tak samo, jak robi to sam Portfolio.
-    Posortowane: najpierw otwarte pozycje wg wartości, potem zamknięte wg zysku."""
+    """One row per instrument (ticker / bond code / account), amounts reconstructed from the percentages
+    in distribution_by_ticker_* and the portfolio totals - the same way Portfolio itself does it.
+    Sorted: open positions first by value, then closed ones by profit."""
     label_by_key=dict()
     for source in portfolio.sources_by_directory.values():
         for key in source.distribution_by_ticker:
@@ -419,7 +420,7 @@ def build_positions(portfolio: Portfolio) -> list:
 
 
 def build_yearly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr) -> list:
-    """Wiersz na rok kalendarzowy: wartość na koniec, wpłaty netto, zysk i TWR roku (+ TWR benchmarku)."""
+    """A row per calendar year: end value, net contributions, profit and the year's TWR (+ benchmark TWR)."""
     rows=list()
     first_real_year=index[1].year
     for year in sorted(set(index.year)):
@@ -451,7 +452,7 @@ def build_yearly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr) -> 
 
 
 def group_smallest(items: dict, max_slices: int=7) -> dict:
-    """Największe pozycje osobno, reszta zsumowana w 'Inne' (jak Plot.allocation_plot). Pomija wartości <=0."""
+    """The largest positions separately, the rest summed into 'Other' (like Plot.allocation_plot). Skips values <=0."""
     positive=sorted(((key, value) for key, value in items.items() if value>0), key=lambda pair: pair[1], reverse=True)
     if len(positive)<=max_slices:
         return dict(positive)
@@ -461,12 +462,12 @@ def group_smallest(items: dict, max_slices: int=7) -> dict:
 
 
 # --------------------------------------------------------------------------------------------
-# Elementy rysowania
+# Drawing elements
 # --------------------------------------------------------------------------------------------
 
 def new_page(title: str) -> tuple:
-    """Pusta strona A4 z paskiem tytułowym. Zwraca (fig, canvas): canvas to przezroczyste osie na
-    całą stronę w układzie 0-1, na których rysuje się tekst/prostokąty; wykresy to osobne osie."""
+    """An empty A4 page with a title bar. Returns (fig, canvas): canvas is a transparent full-page axes
+    in 0-1 coordinates on which text/rectangles are drawn; the charts are separate axes."""
     fig=plt.figure(figsize=A4_INCHES)
     canvas=fig.add_axes([0, 0, 1, 1])
     canvas.set_xlim(0, 1)
@@ -491,8 +492,8 @@ def style_axes(ax, title: str=None):
 
 
 def date_axis(ax):
-    """Oś dat w języku raportu: „wrz 2026” dla znaczników na początku miesiąca, sam rok przy długiej
-    historii, a przy krótkiej „15 wrz” (rok tylko przy pierwszym znaczniku)."""
+    """A date axis in the report language: “Sep 2026” for ticks at the start of a month, just the year
+    for a long history, and “15 Sep” for a short one (the year only on the first tick)."""
     most=7 if ax.get_position().width>0.5 else 4
     ax.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=3, maxticks=most))
 
@@ -511,23 +512,23 @@ def date_axis(ax):
 
 
 def monthly_totals(cumulative: pd.Series) -> pd.Series:
-    """Przyrost serii narastającej w każdym miesiącu kalendarzowym (indeks: PeriodIndex). Pierwszy
-    wiersz to dzień zerowy - punkt odniesienia, który nie tworzy własnego miesiąca."""
+    """The increase of a cumulative series in each calendar month (index: PeriodIndex). The first
+    row is day zero - a reference point that does not create a month of its own."""
     changes=cumulative.diff().iloc[1:]
     return changes.groupby(changes.index.to_period('M')).sum()
 
 
 def month_bars(ax, totals: pd.Series, colors, max_labels: int=8):
-    """Słupek na miesiąc z etykietą dokładnie pod słupkiem. Na osi dat słupek postawiony na końcu
-    miesiąca wypadał przy znaczniku miesiąca następnego."""
+    """One bar per month with the label exactly under the bar. On a date axis a bar placed at the end
+    of a month landed at the next month's tick."""
     positions=np.arange(len(totals))
     ax.bar(positions, totals.values, width=0.7, color=colors)
     step=max(1, int(np.ceil(len(totals)/max_labels)))
-    # Od końca, żeby ostatni (bieżący) miesiąc zawsze miał etykietę.
+    # Counted from the end, so that the last (current) month always has a label.
     ticks=positions[::-1][::step][::-1]
     ax.set_xticks(ticks)
     ax.set_xticklabels([f"{month_labels()[totals.index[i].month-1]} {totals.index[i].year}" for i in ticks])
-    # Przy jednym-dwóch miesiącach słupki nie rozciągają się na całą szerokość wykresu.
+    # With one or two months the bars do not stretch across the whole width of the chart.
     half=max(len(totals), 4)/2.0
     middle=(len(totals)-1)/2.0
     ax.set_xlim(middle-half, middle+half)
@@ -547,16 +548,16 @@ def empty_note(ax, text: str):
 
 
 def paragraphs(canvas, y: float, texts: list, color: str=MUTED, size: float=6.8, step: float=0.0115):
-    """Akapity łamane na szerokość strony, pisane od y w dół. None na liście są pomijane."""
-    # Liczba znaków w linii zależy od rozmiaru czcionki (przy 6,8 pt - 125).
+    """Paragraphs wrapped to the page width, written from y downwards. None entries in the list are skipped."""
+    # The number of characters per line depends on the font size (125 at 6.8 pt).
     lines=[line for text in texts if text for line in textwrap.wrap(text, width=int(850/size))]
     for number, line in enumerate(lines):
         canvas.text(MARGIN, y-number*step, line, fontsize=size, color=color, va='center')
 
 
 def fit_text(canvas, text, max_width: float, min_size: float=4.5):
-    """Zmniejsza czcionkę napisu, aż zmieści się w max_width (ułamek szerokości strony) - długa
-    kwota albo nazwa nie może wchodzić na sąsiednią kartę czy kolumnę."""
+    """Shrinks the text's font until it fits in max_width (a fraction of the page width) - a long
+    amount or name must not run into the neighbouring card or column."""
     figure=canvas.figure
     renderer=figure.canvas.get_renderer()
     while text.get_fontsize()>min_size and text.get_window_extent(renderer).width>max_width*figure.bbox.width:
@@ -573,8 +574,8 @@ def draw_card(canvas, x: float, y: float, width: float, height: float, label: st
 
 
 def draw_table(canvas, y_top: float, headers: list, rows: list, widths: list, aligns: list, row_height: float=0.0205, font_size: float=7.8, x0: float=MARGIN) -> float:
-    """Tabela na canvas (współrzędne strony). Komórka to str albo (str, kolor). widths - ułamki
-    szerokości treści (sumują się do 1). Zwraca współrzędną y dolnej krawędzi."""
+    """A table on the canvas (page coordinates). A cell is a str or (str, colour). widths - fractions of
+    the content width (they sum to 1). Returns the y coordinate of the bottom edge."""
     total_width=CONTENT_WIDTH
     lefts=list(np.cumsum([0.0]+[w*total_width for w in widths[:-1]]))
 
@@ -621,7 +622,7 @@ def draw_donut(ax, items: dict, title: str):
 
 
 # --------------------------------------------------------------------------------------------
-# Strony
+# Pages
 # --------------------------------------------------------------------------------------------
 
 def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
@@ -702,7 +703,7 @@ def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
     draw_donut(add_axes(fig, 0.54, 0.65, 0.40, 0.25), by_currency, tr('Instrument currency', 'Waluta instrumentu'))
     draw_donut(add_axes(fig, 0.06, 0.30, 0.40, 0.25), by_instrument, 'Instrument')
 
-    # Zysk na instrument: 10 pozycji o największym |zysku|, od najlepszej do najgorszej.
+    # Profit per instrument: the 10 positions with the largest |profit|, from best to worst.
     top=sorted(summary['positions'], key=lambda row: abs(row['revenue']), reverse=True)[:10]
     top.sort(key=lambda row: row['revenue'], reverse=True)
     ax=add_axes(fig, 0.62, 0.32, 0.30, 0.19)
@@ -914,13 +915,13 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
 
     ax=add_axes(fig, 0.11, 0.375, 0.83, 0.13)
     style_axes(ax, tr(f'Realized vs unrealized profit ({currency})', f'Zysk zrealizowany a niezrealizowany ({currency})'))
-    # Linie, nie warstwy: przy różnych znakach warstwy nakładają się i nie da się ich odczytać.
+    # Lines, not areas: with different signs the areas overlap and cannot be read.
     ax.plot(series['profit'].index, series['profit'], color=INK, lw=1.0, ls=':', label=tr('Total', 'Łącznie'))
     ax.plot(series['realized'].index, series['realized'], color=CATEGORICAL_COLORS[0], lw=1.4, label=tr('Realized', 'Zrealizowany'))
     ax.plot(series['unrealized_with_dividends'].index, series['unrealized_with_dividends'], color=CATEGORICAL_COLORS[1], lw=1.4,
             label=tr('Unrealized (incl. dividends)', 'Niezrealizowany (w tym dywidendy)'))
     ax.axhline(0, color=MUTED, lw=0.7)
-    # Zapas u góry, żeby legenda nie zasłaniała linii.
+    # Headroom at the top so that the legend does not cover the lines.
     low, high=ax.get_ylim()
     ax.set_ylim(low, high+(high-low)*0.3)
     date_axis(ax)
@@ -975,7 +976,7 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
 
 
 # --------------------------------------------------------------------------------------------
-# Wersja rozszerzona: formatowanie i drobne elementy
+# Advanced version: formatting and small elements
 # --------------------------------------------------------------------------------------------
 
 def _missing(value) -> bool:
@@ -1003,8 +1004,8 @@ def subtitle(canvas, text: str):
 
 
 def fit_items(prefix: str, items: list, limit: int=SUBTITLE_MAX_CHARS, separator: str='   ·   ') -> str:
-    """prefix i tyle pierwszych items, ile mieści się w limit znaków - cięcie następuje między
-    pozycjami, nigdy w środku słowa, a linia nie wychodzi poza stronę."""
+    """prefix plus as many of the first items as fit in limit characters - the cut falls between
+    items, never in the middle of a word, and the line does not run off the page."""
     text=prefix
     for item in items:
         if len(text)+len(separator)+len(item)>limit:
@@ -1023,7 +1024,7 @@ def notes_block(canvas, y: float, lines: list, size: float=6.8, step: float=0.01
 
 
 def draw_cards(canvas, y_top: float, cards: list, per_row: int=4, height: float=0.072, gap: float=0.012) -> float:
-    """cards: (etykieta, wartość, opis, kolor). Zwraca y dolnej krawędzi ostatniego rzędu."""
+    """cards: (label, value, description, colour). Returns the y of the bottom edge of the last row."""
     width=(CONTENT_WIDTH-(per_row-1)*gap)/per_row
     bottom=y_top
     for number, (label, value, sub, color) in enumerate(cards):
@@ -1042,7 +1043,7 @@ def page_title(title: str, number: int, count: int) -> str:
 
 
 # --------------------------------------------------------------------------------------------
-# Wersja rozszerzona: obliczenia
+# Advanced version: calculations
 # --------------------------------------------------------------------------------------------
 
 def drawdown_series(twr: pd.Series) -> pd.Series:
@@ -1055,8 +1056,8 @@ def drawdown_series(twr: pd.Series) -> pd.Series:
 
 
 def trading_day_returns(twr: pd.Series) -> pd.Series:
-    """Zwroty między kolejnymi dniami roboczymi (ułamki). Naliczenia weekendowe (np. obligacje)
-    trafiają do poniedziałku. Pierwszy wiersz twr jest punktem odniesienia."""
+    """Returns between consecutive business days (fractions). Weekend accruals (e.g. bonds) fall
+    on Monday. The first row of twr is the reference point."""
     index=1.0+twr.astype(float)/100.0
     mask=np.asarray(index.index.day_of_week<5)
     mask[0]=True
@@ -1074,9 +1075,9 @@ def monthly_returns(twr: pd.Series) -> pd.Series:
 
 
 def compute_risk(twr: pd.Series, risk_free: float=0.0) -> dict:
-    """Miary ryzyka z serii skumulowanego TWR (%), której pierwszy wiersz to dzień zerowy.
-    risk_free: stopa wolna od ryzyka w % rocznie. Miary, których nie da się wiarygodnie policzyć
-    (za krótka historia, zerowa zmienność), są None."""
+    """Risk measures from the cumulative TWR series (%), whose first row is day zero.
+    risk_free: the risk-free rate in % per year. Measures that cannot be computed reliably
+    (history too short, zero volatility) are None."""
     returns=trading_day_returns(twr)
     drawdown=drawdown_series(twr)
     days=(twr.index[-1]-twr.index[min(1, len(twr)-1)]).days
@@ -1112,9 +1113,9 @@ def compute_risk(twr: pd.Series, risk_free: float=0.0) -> dict:
 
 
 def drawdown_episodes(twr: pd.Series, limit: int=8, threshold: float=0.01) -> list:
-    """Największe obsunięcia: od ostatniego szczytu, przez dołek, do odrobienia (None = trwa).
-    Pierwszy wiersz twr to dzień zerowy: strata od pierwszego dnia ma szczyt w pierwszym dniu
-    portfela, nie w dniu przed nim."""
+    """The largest drawdowns: from the last peak, through the trough, to recovery (None = ongoing).
+    The first row of twr is day zero: a loss from the first day has its peak on the portfolio's
+    first day, not on the day before it."""
     drawdown=drawdown_series(twr)
     episodes=list()
     start=None
@@ -1145,8 +1146,8 @@ def drawdown_episodes(twr: pd.Series, limit: int=8, threshold: float=0.01) -> li
 
 
 def period_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> list:
-    """Wyniki za standardowe okresy kończące się ostatnim dniem. Okres dłuższy niż historia ma
-    wartości None."""
+    """Results for standard periods ending on the last day. A period longer than the history has
+    None values."""
     end=index[-1]
     first=index[1]
     year_to_date=tr('Year to date', 'Od początku roku')
@@ -1169,7 +1170,7 @@ def period_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> l
     rows=list()
     for label, wanted in periods:
         row=dict(label=label, start=None, twr=None, annual=None, profit=None, dividends=None, contributions=None, benchmark=None)
-        # "Od początku roku" przy portfelu młodszym niż rok kalendarzowy = od początku portfela.
+        # Year to date for a portfolio younger than a calendar year = since the portfolio's start.
         if label==year_to_date and wanted<index[0]:
             wanted=index[0]
         if wanted>=index[0]:
@@ -1186,7 +1187,7 @@ def period_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> l
 
 
 def monthly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> list:
-    """Wiersz na miesiąc kalendarzowy, od najnowszego."""
+    """A row per calendar month, newest first."""
     real=index[1:]
     month_ends=pd.Series(real, index=real).groupby(real.to_period('M')).last()
     rows=list()
@@ -1211,8 +1212,8 @@ def monthly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> 
 
 
 def compare_with_benchmark(twr: pd.Series, benchmark_twr: pd.Series) -> dict:
-    """Miary względne z tygodniowych zwrotów (różne godziny/dni sesji zaniżałyby korelację
-    liczoną dziennie)."""
+    """Relative measures from weekly returns (different session hours/days would understate the
+    correlation computed daily)."""
     pairs=pd.concat([weekly_returns(twr), weekly_returns(benchmark_twr)], axis=1, keys=['portfolio', 'benchmark']).dropna()
     result=dict(weeks=len(pairs), pairs=pairs, beta=None, alpha=None, correlation=None, tracking_error=None,
                 information_ratio=None, up_capture=None, down_capture=None, weeks_better=None)
@@ -1238,7 +1239,7 @@ def compare_with_benchmark(twr: pd.Series, benchmark_twr: pd.Series) -> dict:
 
 
 class _SourceIrr(IrrMixin):
-    """Liczy IRR pojedynczego źródła tą samą metodą co Portfolio."""
+    """Computes the IRR of a single source with the same method as Portfolio."""
     MONEY_INVESTED_COLUMN=Portfolio.MONEY_INVESTED_COLUMN
     PROFIT_COLUMN=Portfolio.PROFIT_COLUMN
     IRR_COLUMN=Portfolio.IRR_COLUMN
@@ -1258,8 +1259,8 @@ def _source_names(directories: list) -> dict:
 
 
 def build_source_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
-    """Jeden słownik na źródło (katalog), z seriami wyrównanymi do osi dat portfela. Posortowane
-    malejąco wg bieżącej wartości."""
+    """One dictionary per source (directory), with series aligned to the portfolio's date axis.
+    Sorted by current value, descending."""
     index=portfolio.data.index
     names=_source_names(list(portfolio.sources_by_directory))
     result=list()
@@ -1322,20 +1323,20 @@ def build_source_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
 
 
 def source_correlations(sources: list) -> pd.DataFrame:
-    """Korelacja tygodniowych zwrotów między źródłami - tylko tygodnie, w których oba coś
-    trzymały; NaN przy zbyt małej liczbie wspólnych tygodni."""
+    """Correlation of weekly returns between sources - only weeks in which both held something;
+    NaN when there are too few common weeks."""
     columns=dict()
     for item in sources:
         returns=weekly_returns(item['full_series']['twr'])
         held=(item['full_series']['value']>0).resample('W-FRI').max().astype(bool)
-        # Poprzedni tydzień też musi mieć pozycję - inaczej to tydzień wejścia, nie pełny zwrot.
+        # The previous week must also hold a position - otherwise it is the entry week, not a full return.
         mask=(held & held.shift(1, fill_value=False)).reindex(returns.index, fill_value=False)
         columns[item['name']]=returns.where(mask)
     return pd.DataFrame(columns).corr(min_periods=MIN_WEEKS_FOR_CORRELATION)
 
 
-# Operacje w transakcjach to kody (nie teksty), żeby logika raportu nie zależała od języka;
-# etykietę w języku raportu daje operation_label.
+# Operations in transactions are codes (not texts), so that the report logic does not depend on the language;
+# operation_label gives the label in the report language.
 OPERATION_LABELS={
     'buy': ('Buy', 'Zakup'),
     'sell': ('Sell', 'Sprzedaż'),
@@ -1354,9 +1355,9 @@ def operation_label(code: str) -> str:
 
 
 def collect_transactions(portfolio: Portfolio) -> list:
-    """Wszystkie zapisane operacje ze wszystkich źródeł, chronologicznie. Kwoty w walucie
-    zapisu (nie przeliczone na walutę raportu). operation to kod z OPERATION_LABELS, a note jest
-    składane w aktywnym języku raportu."""
+    """All recorded operations from all sources, chronologically. Amounts in the recording
+    currency (not converted to the report currency). operation is a code from OPERATION_LABELS, and
+    note is composed in the active report language."""
     names=_source_names(list(portfolio.sources_by_directory))
     rows=list()
 
@@ -1411,8 +1412,8 @@ def collect_transactions(portfolio: Portfolio) -> list:
 
 
 def position_from_trades(trades: pd.DataFrame) -> tuple:
-    """(jednostki w posiadaniu, średni koszt jednostki z prowizją albo None) - metoda średniego
-    kosztu, tak jak w Stock."""
+    """(units held, average cost per unit including the fee, or None) - the average cost
+    method, as in Stock."""
     units=0.0
     cost=0.0
     for _, trade in trades.iterrows():
@@ -1430,8 +1431,8 @@ def position_from_trades(trades: pd.DataFrame) -> tuple:
 
 
 def fetch_prices(ticker: str, start: pd.Timestamp, cache_dir: str=None, force_refresh: bool=False) -> pd.Series:
-    """Dzienne zamknięcia bez korekty o dywidendy (auto_adjust=False), żeby ceny transakcji
-    leżały na linii notowań."""
+    """Daily closes without a dividend adjustment (auto_adjust=False), so that transaction prices
+    lie on the price line."""
     cache=DiskCache(cache_dir) if cache_dir else None
     key=DiskCache.make_key('report-price-v1', ticker, f"{start:%Y-%m-%d}") if cache else None
     if cache is not None and not force_refresh:
@@ -1449,7 +1450,7 @@ def fetch_prices(ticker: str, start: pd.Timestamp, cache_dir: str=None, force_re
 
 
 # --------------------------------------------------------------------------------------------
-# Wersja rozszerzona: strony: wyniki w okresach
+# Advanced version: pages: results by period
 # --------------------------------------------------------------------------------------------
 
 def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
@@ -1546,7 +1547,7 @@ def pages_monthly(summary: dict, benchmark_name: str) -> list:
 
 
 # --------------------------------------------------------------------------------------------
-# Wersja rozszerzona: strony: ryzyko i benchmark
+# Advanced version: pages: risk and benchmark
 # --------------------------------------------------------------------------------------------
 
 def page_risk(summary: dict, risk: dict, risk_free: float) -> plt.Figure:
@@ -1579,7 +1580,7 @@ def page_risk(summary: dict, risk: dict, risk_free: float) -> plt.Figure:
     ax=add_axes(fig, 0.11, 0.45, 0.83, 0.15)
     style_axes(ax, tr('Distribution of daily returns (%)', 'Rozkład dziennych zwrotów (%)'))
     if len(returns)>=MIN_RISK_OBSERVATIONS:
-        # Liczba słupków rośnie z liczbą obserwacji - 60 przy kilkudziesięciu dniach daje grzebień.
+        # The number of bins grows with the number of observations - 60 with a few dozen days gives a comb.
         ax.hist(returns, bins=int(np.clip(round(2*np.sqrt(len(returns))), 12, 60)), color=CATEGORICAL_COLORS[0])
         ax.axvline(0, color=MUTED, lw=0.8)
         ax.axvline(risk['var95'], color=COLOR_CRITICAL, lw=1.0, ls='--')
@@ -1710,7 +1711,7 @@ def page_benchmark(summary: dict, risk: dict, benchmark_name: str, risk_free: fl
 
 
 # --------------------------------------------------------------------------------------------
-# Wersja rozszerzona: strony: źródła
+# Advanced version: pages: sources
 # --------------------------------------------------------------------------------------------
 
 def pages_sources_overview(summary: dict, sources: list) -> list:
@@ -1854,7 +1855,7 @@ def page_source(summary: dict, item: dict) -> plt.Figure:
 
 
 # --------------------------------------------------------------------------------------------
-# Wersja rozszerzona: strony: notowania, dochód, transakcje, metodologia
+# Advanced version: pages: prices, income, transactions, methodology
 # --------------------------------------------------------------------------------------------
 
 def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force_refresh: bool=False) -> list:
@@ -1885,7 +1886,7 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
             try:
                 close=fetch_prices(ticker, trades.index.min()-pd.DateOffset(days=30), cache_dir, force_refresh)
             except Exception as error:
-                # Brak notowań jednego instrumentu nie może zatrzymać całego raportu.
+                # A missing price history for one instrument must not stop the whole report.
                 print(f"Uwaga: nie udało się pobrać notowań {ticker}: {error}")
                 ax.text(0.0, 1.04, held, transform=ax.transAxes, fontsize=6.6, color=MUTED)
                 empty_note(ax, tr('Could not fetch prices', 'Nie udało się pobrać notowań'))
@@ -1918,7 +1919,7 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
 
     heading(canvas, 0.895, tr(f'Dividends by month ({currency})', f'Dywidendy wg miesięcy ({currency})'))
     rows=list()
-    # Grosze tylko gdy kwoty są na tyle małe, że mieszczą się w wąskich kolumnach.
+    # Cents only when the amounts are small enough to fit in the narrow columns.
     decimals=2 if dividends.resample('ME').sum().abs().max()<1000 else 0
     for year in years:
         of_year=dividends[dividends.index.year==year]
@@ -1967,7 +1968,7 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
         notes_block(canvas, bottom-0.05, [tr('No dividends in the transactions.', 'Brak dywidend w transakcjach.')], size=8)
         bottom-=0.06
 
-    # Skumulowany koszt TER - tylko gdy podano ter_json i zostało miejsce na stronie.
+    # Cumulative TER cost - only when ter_json was given and there is room on the page.
     ter=portfolio.data.get(Portfolio.TER_COST_COLUMN)
     if ter is not None and float(ter.iloc[-1])>0 and bottom>0.24:
         ax=add_axes(fig, 0.11, 0.07, 0.83, bottom-0.14)
@@ -2006,8 +2007,8 @@ def pages_transactions(transactions: list) -> list:
 
 
 def goal_series(summary: dict, goal_currency: str, cache_dir: str=None, force_refresh: bool=False) -> tuple:
-    """(wartość portfela, koszt nabycia, kurs) w walucie celu - każdy dzień po własnym kursie, żeby
-    historia nie przeskakiwała przy późniejszej zmianie kursu. Ta sama waluta -> kurs 1."""
+    """(portfolio value, cost basis, rate) in the goal currency - each day at its own rate, so that the
+    history does not jump when the rate changes later. The same currency -> rate 1."""
     value=summary['series']['value']
     invested=summary['series']['money_invested']
     if goal_currency.upper()==summary['currency'].upper():
@@ -2019,7 +2020,7 @@ def goal_series(summary: dict, goal_currency: str, cache_dir: str=None, force_re
 
 
 def goal_path(value: float, monthly: float, annual_pct: float, months: int) -> np.ndarray:
-    """Wartość portfela po kolejnych miesiącach (0..months): stały zwrot roczny i stała miesięczna wpłata."""
+    """Portfolio value after successive months (0..months): a constant annual return and a constant monthly deposit."""
     growth=(1.0+annual_pct/100.0)**(1.0/12.0)
     path=np.empty(months+1)
     path[0]=value
@@ -2029,7 +2030,7 @@ def goal_path(value: float, monthly: float, annual_pct: float, months: int) -> n
 
 
 def months_to_goal(value: float, goal: float, monthly: float, annual_pct: float):
-    """Liczba miesięcy do celu (0, gdy już osiągnięty) albo None, gdy nie zostanie osiągnięty w GOAL_MAX_MONTHS."""
+    """Number of months to the goal (0 if already reached) or None if it is not reached within GOAL_MAX_MONTHS."""
     if value>=goal:
         return 0
     path=goal_path(value, monthly, annual_pct, GOAL_MAX_MONTHS)
@@ -2055,7 +2056,7 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
     subtitle(canvas, tr(f"Portfolio value converted to {goal_currency} (each day at its own rate); as of {summary['end']:%Y-%m-%d}.",
                         f"Wartość portfela przeliczona na {goal_currency} (każdy dzień po własnym kursie); stan na {summary['end']:%Y-%m-%d}."))
 
-    # Licznik: duża liczba i pasek postępu.
+    # Tracker: a big number and a progress bar.
     canvas.text(MARGIN, 0.875, fmt_money(current, goal_currency, 0), fontsize=22, fontweight='bold', color=ACCENT, va='center')
     canvas.text(1-MARGIN, 0.875, tr(f"goal: {fmt_money(goal, goal_currency, 0)}", f"cel: {fmt_money(goal, goal_currency, 0)}"), fontsize=11, color=MUTED, va='center', ha='right')
     bar_y, bar_height=0.82, 0.026
@@ -2079,7 +2080,7 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
     ]
     draw_cards(canvas, 0.765, cards)
 
-    # Scenariusze: stałe zwroty roczne i (jeśli jest) historyczny IRR z pełnego roku.
+    # Scenarios: constant annual returns and (if available) the historical IRR from a full year.
     scenarios=[(tr(f"Return {fmt_pct(rate_pct, 0)} per year", f"Zwrot {fmt_pct(rate_pct, 0)} rocznie"), rate_pct) for rate_pct in GOAL_SCENARIO_RETURNS]
     if summary['irr_annual'] is not None:
         scenarios.append((tr(f"Historical IRR ({fmt_pct(summary['irr_annual'], 1)} per year)", f"Historyczny IRR ({fmt_pct(summary['irr_annual'], 1)} rocznie)"),
@@ -2178,14 +2179,14 @@ def page_methodology(risk_free: float) -> plt.Figure:
 
 
 # --------------------------------------------------------------------------------------------
-# Składanie raportu
+# Assembling the report
 # --------------------------------------------------------------------------------------------
 
 def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: str='Benchmark', risk_free: float=0.0,
                          price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
                          goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY) -> list:
-    """Lista dodatkowych stron (figur matplotlib) dla raportu rozszerzonego. summary to wynik
-    generate_report.compute_summary."""
+    """List of the additional pages (matplotlib figures) for the advanced report. summary is the
+    result of generate_report.compute_summary."""
     sources=build_source_summaries(portfolio, risk_free)
     summary=dict(summary, source_profit={item['directory']: item['full_series']['profit'] for item in sources})
     risk=compute_risk(summary['series']['twr'], risk_free)
@@ -2216,21 +2217,21 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
 def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', benchmark=None, benchmark_name: str='Benchmark', title: str=None,
                  detail: str=DETAIL_SIMPLE, risk_free: float=0.0, price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
                  goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, language: str=DEFAULT_LANGUAGE) -> str:
-    """Buduje raport PDF dla skonstruowanego Portfolio i zapisuje go w output_path (zwraca ścieżkę).
+    """Builds a PDF report for a constructed Portfolio and writes it to output_path (returns the path).
 
-    benchmark: opcjonalny Benchmark z Portfolio.simulate_benchmark(...) - jest nakładany na wykresy
-    zysku i zwrotów oraz dodaje kolumnę do tabeli rocznej. benchmark_name to jego etykieta.
+    benchmark: an optional Benchmark from Portfolio.simulate_benchmark(...) - it is overlaid on the
+    profit and return charts and adds a column to the yearly table. benchmark_name is its label.
 
-    detail: 'simple' (domyślnie) albo 'advanced' - znacznie bardziej szczegółowy raport.
-    Pozostałe argumenty dotyczą tylko wersji 'advanced': risk_free to stopa wolna od ryzyka
-    (% rocznie) dla Sharpe/Sortino; price_charts=False pomija strony z notowaniami (jedyne, które
-    pobierają dodatkowe dane z yfinance); cache_dir/force_refresh działają dla tych notowań tak
-    jak w Portfolio. goal/goal_currency: cel dla licznika (domyślnie 1 000 000 USD); goal=None
-    pomija stronę z licznikiem.
+    detail: 'simple' (default) or 'advanced' - a much more detailed report.
+    The remaining arguments apply only to the 'advanced' version: risk_free is the risk-free rate
+    (% per year) for Sharpe/Sortino; price_charts=False skips the price pages (the only ones that
+    download additional data from yfinance); cache_dir/force_refresh work for those prices the same
+    way as in Portfolio. goal/goal_currency: the goal for the tracker (1,000,000 USD by default);
+    goal=None skips the tracker page.
 
-    title: tytuł raportu; domyślnie zależy od języka ("Investment portfolio report" / "Raport portfela
-    inwestycyjnego"). language: 'en' (domyślnie) albo 'pl' - język tekstów w PDF-ie, format liczb
-    i nazwy miesięcy; ValueError dla innej wartości."""
+    title: the report title; by default it depends on the language ("Investment portfolio report" /
+    "Raport portfela inwestycyjnego"). language: 'en' (default) or 'pl' - the language of the texts in
+    the PDF, the number format and the month names; ValueError for any other value."""
     with using_language(language):
         return _build_report(portfolio, output_path, benchmark, benchmark_name, title, detail, risk_free, price_charts,
                              cache_dir, force_refresh, goal, goal_currency)
@@ -2238,16 +2239,16 @@ def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', 
 
 def _build_report(portfolio: Portfolio, output_path: str, benchmark, benchmark_name: str, title: str, detail: str, risk_free: float,
                   price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> str:
-    """Właściwa budowa raportu. Woła ją build_report wewnątrz using_language: teksty osi liczą się
-    dopiero przy zapisie strony, więc cały zapis musi się odbyć w tym samym kontekście języka."""
+    """The actual report construction. Called by build_report inside using_language: axis texts are
+    computed only when a page is saved, so the whole write must happen in the same language context."""
     if title is None:
         title=tr('Investment portfolio report', 'Raport portfela inwestycyjnego')
     if detail not in DETAIL_LEVELS:
         raise ValueError(f"Nieznany poziom szczegółowości {detail!r} (dozwolone: {', '.join(DETAIL_LEVELS)}).")
     summary=compute_summary(portfolio, benchmark)
 
-    # Wszystkie strony powstają przed zapisem (numeracja "x / y"), a rozszerzony raport ma ich
-    # więcej niż próg, od którego matplotlib ostrzega o otwartych figurach.
+    # All the pages are created before saving (the "x / y" numbering), and the advanced report has more
+    # of them than the threshold above which matplotlib warns about open figures.
     plt.rcParams['figure.max_open_warning']=0
     figures=[page_summary(summary, title, benchmark_name), page_structure(summary, portfolio)]
     positions=summary['positions']
@@ -2275,7 +2276,7 @@ def _build_report(portfolio: Portfolio, output_path: str, benchmark, benchmark_n
 
 
 # --------------------------------------------------------------------------------------------
-# Linia poleceń
+# Command line
 # --------------------------------------------------------------------------------------------
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -2304,11 +2305,12 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 def parse_sources(entries: list) -> dict:
-    """Wpisy --source (CZĘŚĆ=KATALOG=TYP albo KATALOG=TYP) -> {część: {katalog: typ}}, czyli
-    kształt `sources` oczekiwany przez Portfolio. Typ to tekst po ostatnim '=', część to tekst przed
-    pierwszym '=' reszty - dzięki temu ścieżka z dyskiem (C:\\dane) nie myli się z częścią. Bez
-    części wpis trafia do części nazwanej jak ostatni folder ścieżki (tak jak w Portfolio.from_csv).
-    ValueError przy złym formacie albo katalogu podanym dwa razy; typ sprawdza już Portfolio."""
+    """The --source entries (PART=DIRECTORY=TYPE or DIRECTORY=TYPE) -> {part: {directory: type}}, i.e. the
+    shape of `sources` expected by Portfolio. The type is the text after the last '=', the part is the text
+    before the first '=' of the rest - so a path with a drive letter (C:\\data) is not mistaken for a part.
+    Without a part the entry goes into the part named after the last folder of the path (as in
+    Portfolio.from_csv). ValueError for a bad format or a directory given twice; the type is already
+    validated by Portfolio."""
     sources=dict()
     for entry in entries:
         rest, separator, source_type=entry.rpartition('=')
