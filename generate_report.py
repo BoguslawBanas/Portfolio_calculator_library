@@ -2,7 +2,7 @@
 Generuje raport PDF z najważniejszymi informacjami o portfelu zbudowanym przez
 Portfolio_calculator_library.
 
-Raport (A4, po polsku) ma dwie wersje: prostą (detail='simple', domyślna) i rozszerzoną
+Raport (A4) ma dwie wersje: prostą (detail='simple', domyślna) i rozszerzoną
 (detail='advanced'). Wersja prosta zawiera:
   1. Podsumowanie  - wartość, zysk, TWR, IRR, rozbicie zysku, maks. obsunięcie, wykresy wartości i zysku.
   2. Struktura     - alokacja wg rodzaju aktywów, waluty i instrumentu oraz zysk na instrument.
@@ -14,6 +14,10 @@ Wersja rozszerzona dodaje po nich: wyniki w okresach i miesiąc po miesiącu, an
 obsunięć, porównanie z benchmarkiem (gdy podany), porównanie źródeł i stronę dla każdego z nich,
 notowania akcji/ETF z transakcjami, szczegóły dochodu, historię transakcji i metodologię
 (strony z notowaniami pobierają dane z yfinance).
+
+Język raportu wybiera argument language: 'en' (domyślnie) albo 'pl'; w linii poleceń --language.
+Dotyczy tekstów w PDF-ie, formatu liczb (1,234.56 albo 1 234,56) i nazw miesięcy. Komunikaty konsoli
+i pomoc linii poleceń pozostają po polsku.
 
 Wykresy rysuje matplotlib (już zainstalowany w środowisku; biblioteka sama używa plotly, ale jego
 statyczny eksport do PDF wymagałby dodatkowo `kaleido`). Zależności: `pip install matplotlib`.
@@ -31,6 +35,7 @@ Skrypt leży obok katalogu Portfolio_calculator_library (nie w środku). Użycie
     Samo KATALOG=TYP też działa - część dostaje wtedy nazwę ostatniego folderu ścieżki.
 
     Wersja rozszerzona: dodaj --detail advanced (opcjonalnie --risk-free 5.0, --no-price-charts).
+    Raport po polsku: dodaj --language pl (domyślnie jest po angielsku).
 
 Użycie z kodu:
 
@@ -39,11 +44,13 @@ Użycie z kodu:
     portfolio = Portfolio({"broker": {"data/stocks": "stock"}}, tickers_json="tickers.json", currency_to="usd")
     build_report(portfolio, "raport.pdf", benchmark=portfolio.simulate_benchmark("SPY"), benchmark_name="SPY")
     build_report(portfolio, "raport_rozszerzony.pdf", detail="advanced", cache_dir=".portfolio_cache")
+    build_report(portfolio, "raport_pl.pdf", language="pl")
 """
 
 import argparse
 import sys
 import textwrap
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -85,19 +92,26 @@ ACCENT='#1f3a5f'
 MARGIN=0.06
 CONTENT_WIDTH=1.0-2*MARGIN
 
+# (klasa źródła, etykieta angielska, etykieta polska)
 ASSET_TYPE_LABELS=(
-    (Stock, 'Akcje i ETF'),
-    (PolishRetailBonds, 'Obligacje detaliczne'),
-    (Commodity, 'Surowce'),
-    (Crypto, 'Krypto'),
-    (BankAccount, 'Konta bankowe'),
+    (Stock, 'Stocks and ETFs', 'Akcje i ETF'),
+    (PolishRetailBonds, 'Polish retail bonds', 'Obligacje detaliczne'),
+    (Commodity, 'Commodities', 'Surowce'),
+    (Crypto, 'Crypto', 'Krypto'),
+    (BankAccount, 'Bank accounts', 'Konta bankowe'),
 )
-OTHER_LABEL='Inne'
 POSITIONS_PER_PAGE=38
 DETAIL_SIMPLE='simple'
 DETAIL_ADVANCED='advanced'
 DETAIL_LEVELS=(DETAIL_SIMPLE, DETAIL_ADVANCED)
-MONTH_LABELS=('sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru')
+LANGUAGE_EN='en'
+LANGUAGE_PL='pl'
+LANGUAGES=(LANGUAGE_EN, LANGUAGE_PL)
+DEFAULT_LANGUAGE=LANGUAGE_EN
+MONTH_LABELS={
+    LANGUAGE_EN: ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'),
+    LANGUAGE_PL: ('sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'),
+}
 # Tylko wersja rozszerzona.
 TRADING_DAYS=252
 ROLLING_WINDOW_DAYS=91
@@ -106,6 +120,8 @@ MIN_RISK_OBSERVATIONS=20
 MIN_WEEKS_FOR_CORRELATION=12
 MONTHS_PER_PAGE=36
 TRANSACTIONS_PER_PAGE=40
+# Najwięcej znaków w jednowierszowym podtytule (szerokość strony przy czcionce 7,8 pt).
+SUBTITLE_MAX_CHARS=125
 SOURCES_PER_TABLE=14
 PRICE_CHARTS_PER_PAGE=6
 # Poniżej tej liczby dni historii miary ryzyka dostają ostrzeżenie na stronie, na której są pokazane.
@@ -128,12 +144,55 @@ GOAL_CHART_MAX_MONTHS=12*40
 
 
 # --------------------------------------------------------------------------------------------
-# Formatowanie liczb (polski zapis: spacja jako separator tysięcy, przecinek dziesiętny)
+# Język raportu
+# --------------------------------------------------------------------------------------------
+
+# Aktywny język. Ustawia go build_report (using_language) na czas budowy i zapisu PDF. Teksty są
+# składane także leniwie - formatery osi liczą się dopiero przy zapisie strony - więc kontekst
+# musi obejmować zapis, nie tylko budowę stron.
+_language=DEFAULT_LANGUAGE
+
+
+def tr(english: str, polish: str) -> str:
+    """Tekst w aktywnym języku raportu; oba warianty stoją obok siebie w miejscu użycia."""
+    return polish if _language==LANGUAGE_PL else english
+
+
+@contextmanager
+def using_language(language: str):
+    """Ustawia język raportu na czas bloku i przywraca poprzedni. ValueError dla nieznanego języka."""
+    global _language
+    if language not in LANGUAGES:
+        raise ValueError(f"Nieznany język raportu {language!r} (dozwolone: {', '.join(LANGUAGES)}).")
+    previous=_language
+    _language=language
+    try:
+        yield
+    finally:
+        _language=previous
+
+
+def month_labels() -> tuple:
+    return MONTH_LABELS[_language]
+
+
+def decimal_mark() -> str:
+    return ',' if _language==LANGUAGE_PL else '.'
+
+
+def other_label() -> str:
+    return tr('Other', 'Inne')
+
+
+# --------------------------------------------------------------------------------------------
+# Formatowanie liczb (en: 1,234.56; pl: spacja jako separator tysięcy i przecinek dziesiętny)
 # --------------------------------------------------------------------------------------------
 
 def fmt_number(value: float, decimals: int=2, signed: bool=False) -> str:
     text=f"{value:{'+' if signed else ''},.{decimals}f}"
-    return text.replace(',', ' ').replace('.', ',').replace('-', '−')
+    if _language==LANGUAGE_PL:
+        text=text.replace(',', ' ').replace('.', ',')
+    return text.replace('-', '−')
 
 
 def fmt_money(value: float, currency: str, decimals: int=2, signed: bool=False) -> str:
@@ -290,30 +349,39 @@ def buy_day_note(buy_days, currency: str):
     result, paid=buy_days
     if paid<=0 or result/paid*100.0>-MIN_BUY_DAY_LOSS:
         return None
-    return (f"Surowce: w dniach zakupu wynik to {fmt_money(result, currency, signed=True)} ({fmt_pct(result/paid*100.0, 1, True)} zapłaconej kwoty), "
-            "głównie przez marżę sprzedawcy. Ta strata obniża TWR i może pogłębiać maks. obsunięcie.")
+    loss=fmt_money(result, currency, signed=True)
+    share=fmt_pct(result/paid*100.0, 1, True)
+    return tr(f"Commodities: on purchase days the result is {loss} ({share} of the amount paid), mostly because of the dealer's margin. "
+              "This loss lowers TWR and may deepen the maximum drawdown.",
+              f"Surowce: w dniach zakupu wynik to {loss} ({share} zapłaconej kwoty), "
+              "głównie przez marżę sprzedawcy. Ta strata obniża TWR i może pogłębiać maks. obsunięcie.")
 
 
 def return_gap_note(twr: float, irr: float):
     """Objaśnienie różnicy między TWR a IRR albo None, gdy są zbliżone."""
     if not np.isfinite(irr) or abs(irr-twr)<MIN_RETURN_GAP:
         return None
-    relation, results=('wyższy', 'lepszych') if irr>twr else ('niższy', 'słabszych')
-    return (f"IRR ({fmt_pct(irr, 2, True)}) jest {relation} niż TWR ({fmt_pct(twr, 2, True)}): TWR traktuje każdy dzień jednakowo, a IRR waży go "
-            f"zainwestowaną kwotą. Więcej pieniędzy pracowało w okresie {results} wyników.")
+    higher=irr>twr
+    relation=tr('higher' if higher else 'lower', 'wyższy' if higher else 'niższy')
+    results=tr('better' if higher else 'weaker', 'lepszych' if higher else 'słabszych')
+    return tr(f"IRR ({fmt_pct(irr, 2, True)}) is {relation} than TWR ({fmt_pct(twr, 2, True)}): TWR treats every day equally, while IRR weights it "
+              f"by the amount invested. More money was working in the period of {results} returns.",
+              f"IRR ({fmt_pct(irr, 2, True)}) jest {relation} niż TWR ({fmt_pct(twr, 2, True)}): TWR traktuje każdy dzień jednakowo, a IRR waży go "
+              f"zainwestowaną kwotą. Więcej pieniędzy pracowało w okresie {results} wyników.")
 
 
 def short_history_warning(days: int):
     if days>=SHORT_HISTORY_DAYS:
         return None
-    return f"Uwaga: tylko {days} dni historii. Zmienność, Sharpe, Sortino i podobne miary są przy tak krótkim okresie mało wiarygodne."
+    return tr(f"Note: only {days} days of history. Volatility, Sharpe, Sortino and similar measures are not very reliable over such a short period.",
+              f"Uwaga: tylko {days} dni historii. Zmienność, Sharpe, Sortino i podobne miary są przy tak krótkim okresie mało wiarygodne.")
 
 
 def _asset_label(source) -> str:
-    for source_class, label in ASSET_TYPE_LABELS:
+    for source_class, english, polish in ASSET_TYPE_LABELS:
         if isinstance(source, source_class):
-            return label
-    return OTHER_LABEL
+            return tr(english, polish)
+    return other_label()
 
 
 def build_positions(portfolio: Portfolio) -> list:
@@ -340,7 +408,7 @@ def build_positions(portfolio: Portfolio) -> list:
     for key in keys:
         amounts={name: float(percentages.get(key, 0.0))/100.0*float(total) for name, (percentages, total) in distributions.items()}
         rows.append(dict(
-            key=key, type=label_by_key.get(key, OTHER_LABEL),
+            key=key, type=label_by_key.get(key, other_label()),
             value=amounts['value'], share=amounts['value']/total_value*100.0 if total_value else 0.0,
             invested=amounts['invested'], revenue=amounts['revenue'],
             revenue_on_capital=amounts['revenue']/amounts['capital']*100.0 if amounts['capital']>0 else None,
@@ -388,7 +456,7 @@ def group_smallest(items: dict, max_slices: int=7) -> dict:
     if len(positive)<=max_slices:
         return dict(positive)
     kept=positive[:max_slices-1]
-    kept.append((OTHER_LABEL, sum(value for _, value in positive[max_slices-1:])))
+    kept.append((other_label(), sum(value for _, value in positive[max_slices-1:])))
     return dict(kept)
 
 
@@ -423,7 +491,7 @@ def style_axes(ax, title: str=None):
 
 
 def date_axis(ax):
-    """Oś dat po polsku: „wrz 2026” dla znaczników na początku miesiąca, sam rok przy długiej
+    """Oś dat w języku raportu: „wrz 2026” dla znaczników na początku miesiąca, sam rok przy długiej
     historii, a przy krótkiej „15 wrz” (rok tylko przy pierwszym znaczniku)."""
     most=7 if ax.get_position().width>0.5 else 4
     ax.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=3, maxticks=most))
@@ -433,7 +501,7 @@ def date_axis(ax):
         ticks=[tick for tick in ax.xaxis.get_majorticklocs() if low<=tick<=high]
         dates=[mdates.num2date(tick) for tick in ticks]
         date=mdates.num2date(value)
-        month=MONTH_LABELS[date.month-1]
+        month=month_labels()[date.month-1]
         if all(item.day==1 for item in dates):
             return str(date.year) if all(item.month==1 for item in dates) else f"{month} {date.year}"
         first=bool(ticks) and value<=ticks[0]
@@ -458,7 +526,7 @@ def month_bars(ax, totals: pd.Series, colors, max_labels: int=8):
     # Od końca, żeby ostatni (bieżący) miesiąc zawsze miał etykietę.
     ticks=positions[::-1][::step][::-1]
     ax.set_xticks(ticks)
-    ax.set_xticklabels([f"{MONTH_LABELS[totals.index[i].month-1]} {totals.index[i].year}" for i in ticks])
+    ax.set_xticklabels([f"{month_labels()[totals.index[i].month-1]} {totals.index[i].year}" for i in ticks])
     # Przy jednym-dwóch miesiącach słupki nie rozciągają się na całą szerokość wykresu.
     half=max(len(totals), 4)/2.0
     middle=(len(totals)-1)/2.0
@@ -543,9 +611,9 @@ def draw_donut(ax, items: dict, title: str):
     grouped=group_smallest(items)
     total=sum(grouped.values())
     if total<=0:
-        empty_note(ax, 'Brak otwartych pozycji')
+        empty_note(ax, tr('No open positions', 'Brak otwartych pozycji'))
         return
-    colors=[COLOR_OTHER if label==OTHER_LABEL else CATEGORICAL_COLORS[i%len(CATEGORICAL_COLORS)] for i, label in enumerate(grouped)]
+    colors=[COLOR_OTHER if label==other_label() else CATEGORICAL_COLORS[i%len(CATEGORICAL_COLORS)] for i, label in enumerate(grouped)]
     wedges, _=ax.pie(list(grouped.values()), colors=colors, startangle=90, counterclock=False,
                      wedgeprops=dict(width=0.38, edgecolor='white', linewidth=1.5))
     labels=[f"{label} — {fmt_pct(value/total*100.0, 1)}" for label, value in grouped.items()]
@@ -559,25 +627,33 @@ def draw_donut(ax, items: dict, title: str):
 def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
     fig, canvas=new_page(title)
     currency=summary['currency']
-    canvas.text(MARGIN, 0.925, f"Stan na {summary['end']:%Y-%m-%d}   ·   okres {summary['start']:%Y-%m-%d} – {summary['end']:%Y-%m-%d} ({summary['days']} dni)   ·   waluta raportu: {currency}",
+    canvas.text(MARGIN, 0.925, tr(f"As of {summary['end']:%Y-%m-%d}   ·   period {summary['start']:%Y-%m-%d} – {summary['end']:%Y-%m-%d} ({summary['days']} days)   ·   report currency: {currency}",
+                                  f"Stan na {summary['end']:%Y-%m-%d}   ·   okres {summary['start']:%Y-%m-%d} – {summary['end']:%Y-%m-%d} ({summary['days']} dni)   ·   waluta raportu: {currency}"),
                 fontsize=8.5, color=MUTED, va='center')
 
-    twr_sub='od początku, bez wpływu wpłat'
+    twr_sub=tr('since inception, unaffected by contributions', 'od początku, bez wpływu wpłat')
     if summary['twr_annual'] is not None:
-        twr_sub=f"{fmt_pct(summary['twr_annual'], 2, True)} rocznie"
-    irr_sub='od początku, wg terminów wpłat'
+        twr_sub=tr(f"{fmt_pct(summary['twr_annual'], 2, True)} per year", f"{fmt_pct(summary['twr_annual'], 2, True)} rocznie")
+    irr_sub=tr('since inception, by contribution timing', 'od początku, wg terminów wpłat')
     if summary['irr_annual'] is not None:
-        irr_sub=f"{fmt_pct(summary['irr_annual'], 2, True)} rocznie"
+        irr_sub=tr(f"{fmt_pct(summary['irr_annual'], 2, True)} per year", f"{fmt_pct(summary['irr_annual'], 2, True)} rocznie")
 
     cards=[
-        ('Wartość bieżąca', fmt_money(summary['current_value'], currency), f"koszt nabycia: {fmt_money(summary['currently_invested'], currency)}", INK),
-        ('Zysk łącznie', fmt_money(summary['revenue'], currency, signed=True), f"{fmt_pct(summary['revenue_on_capital'], 2, True)} kapitału", sign_color(summary['revenue'])),
-        ('Zwrot ważony czasem (TWR)', fmt_pct(summary['twr'], 2, True), twr_sub, sign_color(summary['twr'])),
-        ('Zwrot ważony kwotą (IRR)', fmt_pct(summary['irr'], 2, True), irr_sub, sign_color(summary['irr'])),
-        ('Zysk niezrealizowany', fmt_money(summary['unrealized'], currency, signed=True), 'wartość ponad koszt nabycia', sign_color(summary['unrealized'])),
-        ('Zysk zrealizowany', fmt_money(summary['realized'], currency, signed=True), 'zamknięte i wykupione pozycje', sign_color(summary['realized'])),
-        ('Dywidendy', fmt_money(summary['dividends'], currency, signed=False), 'otrzymane łącznie (po podatku)', INK),
-        ('Maks. obsunięcie', fmt_pct(summary['max_drawdown'], 2), f"{summary['max_drawdown_date']:%Y-%m-%d}; obecnie {fmt_pct(summary['current_drawdown'], 2)}", sign_color(summary['max_drawdown']) if summary['max_drawdown']<0 else INK),
+        (tr('Current value', 'Wartość bieżąca'), fmt_money(summary['current_value'], currency),
+         tr(f"cost basis: {fmt_money(summary['currently_invested'], currency)}", f"koszt nabycia: {fmt_money(summary['currently_invested'], currency)}"), INK),
+        (tr('Total profit', 'Zysk łącznie'), fmt_money(summary['revenue'], currency, signed=True),
+         tr(f"{fmt_pct(summary['revenue_on_capital'], 2, True)} of capital", f"{fmt_pct(summary['revenue_on_capital'], 2, True)} kapitału"), sign_color(summary['revenue'])),
+        (tr('Time-weighted return (TWR)', 'Zwrot ważony czasem (TWR)'), fmt_pct(summary['twr'], 2, True), twr_sub, sign_color(summary['twr'])),
+        (tr('Money-weighted return (IRR)', 'Zwrot ważony kwotą (IRR)'), fmt_pct(summary['irr'], 2, True), irr_sub, sign_color(summary['irr'])),
+        (tr('Unrealized profit', 'Zysk niezrealizowany'), fmt_money(summary['unrealized'], currency, signed=True),
+         tr('value above cost basis', 'wartość ponad koszt nabycia'), sign_color(summary['unrealized'])),
+        (tr('Realized profit', 'Zysk zrealizowany'), fmt_money(summary['realized'], currency, signed=True),
+         tr('closed and redeemed positions', 'zamknięte i wykupione pozycje'), sign_color(summary['realized'])),
+        (tr('Dividends', 'Dywidendy'), fmt_money(summary['dividends'], currency, signed=False),
+         tr('received in total (after tax)', 'otrzymane łącznie (po podatku)'), INK),
+        (tr('Max drawdown', 'Maks. obsunięcie'), fmt_pct(summary['max_drawdown'], 2),
+         tr(f"{summary['max_drawdown_date']:%Y-%m-%d}; now {fmt_pct(summary['current_drawdown'], 2)}", f"{summary['max_drawdown_date']:%Y-%m-%d}; obecnie {fmt_pct(summary['current_drawdown'], 2)}"),
+         sign_color(summary['max_drawdown']) if summary['max_drawdown']<0 else INK),
     ]
     gap=0.014
     card_width=(CONTENT_WIDTH-3*gap)/4
@@ -590,9 +666,9 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
 
     series=summary['series']
     ax=add_axes(fig, 0.11, 0.425, 0.83, 0.23)
-    style_axes(ax, 'Wartość portfela a koszt nabycia')
-    ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.6, label='Wartość bieżąca (koszt + zysk niezrealizowany)')
-    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.2, label='Koszt nabycia posiadanych aktywów')
+    style_axes(ax, tr('Portfolio value vs cost basis', 'Wartość portfela a koszt nabycia'))
+    ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.6, label=tr('Current value (cost + unrealized profit)', 'Wartość bieżąca (koszt + zysk niezrealizowany)'))
+    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.2, label=tr('Cost basis of held assets', 'Koszt nabycia posiadanych aktywów'))
     ax.fill_between(series['value'].index, series['value'], series['money_invested'], where=series['value']>=series['money_invested'], color=COLOR_GOOD, alpha=0.12, lw=0)
     ax.fill_between(series['value'].index, series['value'], series['money_invested'], where=series['value']<series['money_invested'], color=COLOR_CRITICAL, alpha=0.15, lw=0)
     date_axis(ax)
@@ -600,12 +676,12 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
     ax.legend(loc='upper left', fontsize=7.5, frameon=False)
 
     ax=add_axes(fig, 0.11, 0.085, 0.83, 0.265)
-    style_axes(ax, 'Skumulowany zysk łączny (zrealizowany + niezrealizowany + dywidendy)')
-    ax.plot(series['profit'].index, series['profit'], color=CATEGORICAL_COLORS[0], lw=1.6, label='Portfel')
+    style_axes(ax, tr('Cumulative total profit (realized + unrealized + dividends)', 'Skumulowany zysk łączny (zrealizowany + niezrealizowany + dywidendy)'))
+    ax.plot(series['profit'].index, series['profit'], color=CATEGORICAL_COLORS[0], lw=1.6, label=tr('Portfolio', 'Portfel'))
     ax.fill_between(series['profit'].index, series['profit'], 0, where=series['profit']>=0, color=COLOR_GOOD, alpha=0.12, lw=0)
     ax.fill_between(series['profit'].index, series['profit'], 0, where=series['profit']<0, color=COLOR_CRITICAL, alpha=0.15, lw=0)
     if summary['benchmark'] is not None:
-        ax.plot(series['profit'].index, summary['benchmark']['profit'], color=CATEGORICAL_COLORS[2], lw=1.3, ls='--', label=f'{benchmark_name} (te same wpłaty)')
+        ax.plot(series['profit'].index, summary['benchmark']['profit'], color=CATEGORICAL_COLORS[2], lw=1.3, ls='--', label=tr(f'{benchmark_name} (same contributions)', f'{benchmark_name} (te same wpłaty)'))
     ax.axhline(0, color=GRID, lw=1)
     date_axis(ax)
     number_axis(ax)
@@ -614,22 +690,23 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
 
 
 def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
-    fig, canvas=new_page('Struktura portfela')
+    fig, canvas=new_page(tr('Portfolio structure', 'Struktura portfela'))
     currency=summary['currency']
-    canvas.text(MARGIN, 0.925, 'Alokacja według bieżącej wartości pozycji. Waluta = waluta, w której instrument jest notowany (nie waluta raportu).', fontsize=8.5, color=MUTED, va='center')
+    canvas.text(MARGIN, 0.925, tr('Allocation by current position value. Currency = the currency the instrument is quoted in (not the report currency).',
+       'Alokacja według bieżącej wartości pozycji. Waluta = waluta, w której instrument jest notowany (nie waluta raportu).'), fontsize=8.5, color=MUTED, va='center')
 
     by_currency={key: float(value)/100.0*float(portfolio.total_current_value) for key, value in portfolio.distribution_by_currency_current_value.items()}
     by_instrument={row['key']: row['value'] for row in summary['positions']}
 
-    draw_donut(add_axes(fig, 0.06, 0.65, 0.40, 0.25), summary['asset_type_values'], 'Rodzaj aktywów')
-    draw_donut(add_axes(fig, 0.54, 0.65, 0.40, 0.25), by_currency, 'Waluta instrumentu')
+    draw_donut(add_axes(fig, 0.06, 0.65, 0.40, 0.25), summary['asset_type_values'], tr('Asset type', 'Rodzaj aktywów'))
+    draw_donut(add_axes(fig, 0.54, 0.65, 0.40, 0.25), by_currency, tr('Instrument currency', 'Waluta instrumentu'))
     draw_donut(add_axes(fig, 0.06, 0.30, 0.40, 0.25), by_instrument, 'Instrument')
 
     # Zysk na instrument: 10 pozycji o największym |zysku|, od najlepszej do najgorszej.
     top=sorted(summary['positions'], key=lambda row: abs(row['revenue']), reverse=True)[:10]
     top.sort(key=lambda row: row['revenue'], reverse=True)
     ax=add_axes(fig, 0.62, 0.32, 0.30, 0.19)
-    style_axes(ax, f'Zysk na instrument ({currency})')
+    style_axes(ax, tr(f'Profit per instrument ({currency})', f'Zysk na instrument ({currency})'))
     ax.grid(axis='y', visible=False)
     ax.grid(axis='x', color=GRID, linewidth=0.6)
     if top:
@@ -647,21 +724,24 @@ def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
             ax.text(value+(span*0.02 if value>=0 else -span*0.02), position, fmt_number(value, 0, True), va='center', ha='left' if value>=0 else 'right', fontsize=6.8, color=MUTED)
         ax.set_xlim(min(0, min(values))-span*0.25, max(0, max(values))+span*0.25)
     else:
-        empty_note(ax, 'Brak danych')
+        empty_note(ax, tr('No data', 'Brak danych'))
 
     open_positions=sorted((row for row in summary['positions'] if row['value']>0), key=lambda row: row['value'], reverse=True)
     closed_count=len(summary['positions'])-len(open_positions)
     top_currency=max(by_currency.items(), key=lambda pair: pair[1]) if by_currency else None
     total=summary['current_value']
     cards=[
-        ('Otwarte pozycje', str(len(open_positions)), f"zamknięte/wykupione: {closed_count}"),
-        ('Największa pozycja', fmt_pct(open_positions[0]['share'], 1) if open_positions else '–', open_positions[0]['key'] if open_positions else 'brak otwartych pozycji'),
-        ('Trzy największe pozycje', fmt_pct(sum(row['share'] for row in open_positions[:3]), 1) if open_positions else '–', 'udział w bieżącej wartości'),
-        ('Największa waluta', fmt_pct(top_currency[1]/total*100.0, 1) if top_currency and total else '–', f"{top_currency[0]} (waluta notowania)" if top_currency else 'brak danych'),
+        (tr('Open positions', 'Otwarte pozycje'), str(len(open_positions)), tr(f"closed/redeemed: {closed_count}", f"zamknięte/wykupione: {closed_count}")),
+        (tr('Largest position', 'Największa pozycja'), fmt_pct(open_positions[0]['share'], 1) if open_positions else '–',
+         open_positions[0]['key'] if open_positions else tr('no open positions', 'brak otwartych pozycji')),
+        (tr('Three largest positions', 'Trzy największe pozycje'), fmt_pct(sum(row['share'] for row in open_positions[:3]), 1) if open_positions else '–',
+         tr('share of current value', 'udział w bieżącej wartości')),
+        (tr('Largest currency', 'Największa waluta'), fmt_pct(top_currency[1]/total*100.0, 1) if top_currency and total else '–',
+         tr(f"{top_currency[0]} (quote currency)", f"{top_currency[0]} (waluta notowania)") if top_currency else tr('no data', 'brak danych')),
     ]
     gap=0.014
     card_width=(CONTENT_WIDTH-3*gap)/4
-    canvas.text(MARGIN, 0.205, 'Koncentracja', fontsize=9.5, fontweight='bold', color=INK, va='center')
+    canvas.text(MARGIN, 0.205, tr('Concentration', 'Koncentracja'), fontsize=9.5, fontweight='bold', color=INK, va='center')
     for number, (label, value, sub) in enumerate(cards):
         draw_card(canvas, MARGIN+number*(card_width+gap), 0.095, card_width, 0.08, label, value, sub)
     return fig
@@ -669,11 +749,12 @@ def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
 
 def page_positions(summary: dict, rows: list, page_number: int, page_count: int, is_last: bool) -> plt.Figure:
     suffix=f" ({page_number}/{page_count})" if page_count>1 else ''
-    fig, canvas=new_page(f'Pozycje w portfelu{suffix}')
+    fig, canvas=new_page(tr(f'Portfolio positions{suffix}', f'Pozycje w portfelu{suffix}'))
     currency=summary['currency']
     has_ter=any(row['ter']>0 for row in summary['positions'])
 
-    headers=['Instrument', 'Rodzaj', f'Wartość ({currency})', 'Udział', f'Koszt ({currency})', f'Zysk ({currency})', 'Zysk / kapitał']
+    headers=['Instrument', tr('Type', 'Rodzaj'), tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share', 'Udział'), tr(f'Cost ({currency})', f'Koszt ({currency})'),
+             tr(f'Profit ({currency})', f'Zysk ({currency})'), tr('Profit / capital', 'Zysk / kapitał')]
     widths=[0.16, 0.17, 0.15, 0.09, 0.15, 0.15, 0.13]
     aligns=['left', 'left', 'right', 'right', 'right', 'right', 'right']
     if has_ter:
@@ -697,7 +778,7 @@ def page_positions(summary: dict, rows: list, page_number: int, page_count: int,
     if is_last:
         positions=summary['positions']
         total_cells=[
-            ('Razem', INK), ('', INK), (fmt_number(summary['current_value']), INK), ('', INK),
+            (tr('Total', 'Razem'), INK), ('', INK), (fmt_number(summary['current_value']), INK), ('', INK),
             (fmt_number(summary['currently_invested']), INK),
             (fmt_number(summary['revenue'], 2, True), sign_color(summary['revenue'])),
             (fmt_pct(summary['revenue_on_capital'], 1, True), sign_color(summary['revenue_on_capital'])),
@@ -708,34 +789,41 @@ def page_positions(summary: dict, rows: list, page_number: int, page_count: int,
 
     bottom=draw_table(canvas, 0.935, headers, table_rows, widths, aligns)
     notes=[
-        'Koszt = koszt nabycia aktualnie posiadanych jednostek. "Zysk / kapitał" = zysk łączny pozycji / największy kapitał, jaki kiedykolwiek w niej był.',
-        'Zysk łączny obejmuje: zysk niezrealizowany, zrealizowany oraz dywidendy/odsetki. Pozycje zamknięte mają wartość 0 i zachowują zysk.',
+        tr('Cost = cost basis of the units currently held. "Profit / capital" = total profit of the position / the largest capital ever tied up in it.',
+           'Koszt = koszt nabycia aktualnie posiadanych jednostek. "Zysk / kapitał" = zysk łączny pozycji / największy kapitał, jaki kiedykolwiek w niej był.'),
+        tr('Total profit includes unrealized and realized profit plus dividends/interest. Closed positions have a value of 0 and keep their profit.',
+           'Zysk łączny obejmuje: zysk niezrealizowany, zrealizowany oraz dywidendy/odsetki. Pozycje zamknięte mają wartość 0 i zachowują zysk.'),
     ]
     if has_ter:
-        notes.append('TER: roczny koszt funduszu - już uwzględniony w cenach, podany tylko informacyjnie.')
+        notes.append(tr('TER: annual fund cost - already reflected in prices, shown for information only.',
+                        'TER: roczny koszt funduszu - już uwzględniony w cenach, podany tylko informacyjnie.'))
     for number, note in enumerate(notes):
         canvas.text(MARGIN, bottom-0.025-number*0.015, note, fontsize=6.8, color=MUTED, va='top')
     return fig
 
 
 def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
-    fig, canvas=new_page('Wyniki w czasie')
+    fig, canvas=new_page(tr('Performance over time', 'Wyniki w czasie'))
     currency=summary['currency']
     series=summary['series']
     benchmark=summary['benchmark']
 
     best_date, best=summary['best_month']
     worst_date, worst=summary['worst_month']
-    line=f"Najlepszy miesiąc: {best_date:%Y-%m} ({fmt_pct(best, 2, True)})   ·   najgorszy: {worst_date:%Y-%m} ({fmt_pct(worst, 2, True)})"
+    line=tr(f"Best month: {best_date:%Y-%m} ({fmt_pct(best, 2, True)})   ·   worst: {worst_date:%Y-%m} ({fmt_pct(worst, 2, True)})",
+            f"Najlepszy miesiąc: {best_date:%Y-%m} ({fmt_pct(best, 2, True)})   ·   najgorszy: {worst_date:%Y-%m} ({fmt_pct(worst, 2, True)})")
     if benchmark is not None:
-        line+=(f"   ·   {benchmark_name}: TWR {fmt_pct(float(benchmark['twr'].iloc[-1]), 2, True)}, IRR {fmt_pct(float(benchmark['irr'].iloc[-1]), 2, True)}, "
-               f"zysk {fmt_money(float(benchmark['profit'].iloc[-1]), currency, 0, True)}")
+        bench_twr=fmt_pct(float(benchmark['twr'].iloc[-1]), 2, True)
+        bench_irr=fmt_pct(float(benchmark['irr'].iloc[-1]), 2, True)
+        bench_profit=fmt_money(float(benchmark['profit'].iloc[-1]), currency, 0, True)
+        line+=tr(f"   ·   {benchmark_name}: TWR {bench_twr}, IRR {bench_irr}, profit {bench_profit}",
+                 f"   ·   {benchmark_name}: TWR {bench_twr}, IRR {bench_irr}, zysk {bench_profit}")
     canvas.text(MARGIN, 0.925, line, fontsize=7.6, color=MUTED, va='center')
 
     ax=add_axes(fig, 0.11, 0.715, 0.83, 0.17)
-    style_axes(ax, 'Skumulowany zwrot (%)')
-    ax.plot(series['twr'].index, series['twr'], color=CATEGORICAL_COLORS[0], lw=1.6, label='TWR portfela')
-    ax.plot(series['irr'].index, series['irr'], color=CATEGORICAL_COLORS[1], lw=1.3, label='IRR portfela')
+    style_axes(ax, tr('Cumulative return (%)', 'Skumulowany zwrot (%)'))
+    ax.plot(series['twr'].index, series['twr'], color=CATEGORICAL_COLORS[0], lw=1.6, label=tr('Portfolio TWR', 'TWR portfela'))
+    ax.plot(series['irr'].index, series['irr'], color=CATEGORICAL_COLORS[1], lw=1.3, label=tr('Portfolio IRR', 'IRR portfela'))
     if benchmark is not None:
         ax.plot(series['twr'].index, benchmark['twr'], color=CATEGORICAL_COLORS[0], lw=1.2, ls='--', alpha=0.8, label=f'TWR {benchmark_name}')
         ax.plot(series['irr'].index, benchmark['irr'], color=CATEGORICAL_COLORS[1], lw=1.2, ls='--', alpha=0.8, label=f'IRR {benchmark_name}')
@@ -744,10 +832,11 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
     number_axis(ax, '%')
     ax.legend(loc='upper left', fontsize=7.2, frameon=False, ncol=2)
     if summary['days']<SHORT_HISTORY_DAYS:
-        paragraphs(canvas, 0.688, ['Na początku historii, przy małej kwocie i krótkim okresie, IRR i TWR potrafią mocno skakać.'])
+        paragraphs(canvas, 0.688, [tr('Early in the history, with a small amount and a short period, IRR and TWR can jump around a lot.',
+                                      'Na początku historii, przy małej kwocie i krótkim okresie, IRR i TWR potrafią mocno skakać.')])
 
     ax=add_axes(fig, 0.11, 0.535, 0.83, 0.12)
-    style_axes(ax, 'Obsunięcie od szczytu (indeks TWR)')
+    style_axes(ax, tr('Drawdown from peak (TWR index)', 'Obsunięcie od szczytu (indeks TWR)'))
     ax.fill_between(series['drawdown'].index, series['drawdown'], 0, color=COLOR_CRITICAL, alpha=0.35, lw=0)
     ax.plot(series['drawdown'].index, series['drawdown'], color=COLOR_CRITICAL, lw=1.0)
     date_axis(ax)
@@ -759,13 +848,13 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
     for date, value in monthly.items():
         matrix[years.index(date.year), date.month-1]=value
     ax=add_axes(fig, 0.11, 0.30, 0.83, 0.18)
-    ax.set_title('Zwrot miesięczny, TWR (%)', loc='left', fontsize=9.5, fontweight='bold', color=INK, pad=6)
+    ax.set_title(tr('Monthly return, TWR (%)', 'Zwrot miesięczny, TWR (%)'), loc='left', fontsize=9.5, fontweight='bold', color=INK, pad=6)
     limit=float(np.nanmax(np.abs(matrix))) if np.isfinite(matrix).any() else 1.0
     cmap=plt.get_cmap('RdYlGn').copy()
     cmap.set_bad(CARD)
     ax.imshow(np.ma.masked_invalid(matrix), cmap=cmap, norm=TwoSlopeNorm(vcenter=0.0, vmin=-(limit or 1.0), vmax=limit or 1.0), aspect='auto')
     ax.set_xticks(range(12))
-    ax.set_xticklabels(MONTH_LABELS, fontsize=7.5, color=MUTED)
+    ax.set_xticklabels(month_labels(), fontsize=7.5, color=MUTED)
     ax.set_yticks(range(len(years)))
     ax.set_yticklabels(years, fontsize=7.5, color=MUTED)
     ax.tick_params(length=0)
@@ -774,10 +863,11 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
     for row in range(len(years)):
         for column in range(12):
             if np.isfinite(matrix[row, column]):
-                ax.text(column, row, f"{matrix[row, column]:.1f}".replace('.', ','), ha='center', va='center', fontsize=6.6, color=INK)
+                ax.text(column, row, f"{matrix[row, column]:.1f}".replace('.', decimal_mark()), ha='center', va='center', fontsize=6.6, color=INK)
 
-    canvas.text(MARGIN, 0.255, 'Wyniki w latach kalendarzowych', fontsize=9.5, fontweight='bold', color=INK, va='center')
-    headers=['Rok', f'Wartość na koniec ({currency})', f'Wpłaty netto ({currency})', f'Zysk ({currency})', 'TWR']
+    canvas.text(MARGIN, 0.255, tr('Results by calendar year', 'Wyniki w latach kalendarzowych'), fontsize=9.5, fontweight='bold', color=INK, va='center')
+    headers=[tr('Year', 'Rok'), tr(f'End value ({currency})', f'Wartość na koniec ({currency})'), tr(f'Net contributions ({currency})', f'Wpłaty netto ({currency})'),
+             tr(f'Profit ({currency})', f'Zysk ({currency})'), 'TWR']
     widths=[0.14, 0.26, 0.24, 0.20, 0.16]
     aligns=['left', 'right', 'right', 'right', 'right']
     if benchmark is not None:
@@ -787,7 +877,7 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
     rows=list()
     for row in summary['yearly']:
         cells=[
-            f"{row['year']}{' (do dziś)' if row['partial'] else ''}",
+            f"{row['year']}{tr(' (YTD)', ' (do dziś)') if row['partial'] else ''}",
             fmt_number(row['value']), fmt_number(row['net_contributions'], 2, True),
             (fmt_number(row['profit'], 2, True), sign_color(row['profit'])),
             (fmt_pct(row['twr'], 2, True), sign_color(row['twr'])),
@@ -797,38 +887,38 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
         rows.append(cells)
     draw_table(canvas, 0.24, headers, rows[-9:], widths, aligns)
     if len(rows)>9:
-        canvas.text(MARGIN, 0.03, f"Pokazano {9} ostatnich lat z {len(rows)}.", fontsize=6.8, color=MUTED, va='center')
+        canvas.text(MARGIN, 0.03, tr(f"Showing the last {9} years of {len(rows)}.", f"Pokazano {9} ostatnich lat z {len(rows)}."), fontsize=6.8, color=MUTED, va='center')
     return fig
 
 
 def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
-    fig, canvas=new_page('Dochód, wpłaty i koszty')
+    fig, canvas=new_page(tr('Income, contributions and costs', 'Dochód, wpłaty i koszty'))
     currency=summary['currency']
     series=summary['series']
 
     contributions=monthly_totals(series['money_invested'])
     ax=add_axes(fig, 0.11, 0.745, 0.83, 0.15)
-    style_axes(ax, f'Wpłaty (+) i wypłaty (−) netto na miesiąc ({currency})')
+    style_axes(ax, tr(f'Net deposits (+) and withdrawals (−) per month ({currency})', f'Wpłaty (+) i wypłaty (−) netto na miesiąc ({currency})'))
     month_bars(ax, contributions, [sign_color(v) for v in contributions.values])
     ax.axhline(0, color=GRID, lw=1)
     number_axis(ax)
 
     ax=add_axes(fig, 0.11, 0.565, 0.83, 0.13)
-    style_axes(ax, f'Dywidendy otrzymane na miesiąc ({currency})')
+    style_axes(ax, tr(f'Dividends received per month ({currency})', f'Dywidendy otrzymane na miesiąc ({currency})'))
     dividends=monthly_totals(series['dividends'])
     if dividends.abs().sum()>0:
         month_bars(ax, dividends, CATEGORICAL_COLORS[0])
         number_axis(ax)
     else:
-        empty_note(ax, 'Brak dywidend w portfelu')
+        empty_note(ax, tr('No dividends in the portfolio', 'Brak dywidend w portfelu'))
 
     ax=add_axes(fig, 0.11, 0.375, 0.83, 0.13)
-    style_axes(ax, f'Zysk zrealizowany a niezrealizowany ({currency})')
+    style_axes(ax, tr(f'Realized vs unrealized profit ({currency})', f'Zysk zrealizowany a niezrealizowany ({currency})'))
     # Linie, nie warstwy: przy różnych znakach warstwy nakładają się i nie da się ich odczytać.
-    ax.plot(series['profit'].index, series['profit'], color=INK, lw=1.0, ls=':', label='Łącznie')
-    ax.plot(series['realized'].index, series['realized'], color=CATEGORICAL_COLORS[0], lw=1.4, label='Zrealizowany')
+    ax.plot(series['profit'].index, series['profit'], color=INK, lw=1.0, ls=':', label=tr('Total', 'Łącznie'))
+    ax.plot(series['realized'].index, series['realized'], color=CATEGORICAL_COLORS[0], lw=1.4, label=tr('Realized', 'Zrealizowany'))
     ax.plot(series['unrealized_with_dividends'].index, series['unrealized_with_dividends'], color=CATEGORICAL_COLORS[1], lw=1.4,
-            label='Niezrealizowany (w tym dywidendy)')
+            label=tr('Unrealized (incl. dividends)', 'Niezrealizowany (w tym dywidendy)'))
     ax.axhline(0, color=MUTED, lw=0.7)
     # Zapas u góry, żeby legenda nie zasłaniała linii.
     low, high=ax.get_ylim()
@@ -839,7 +929,7 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
 
     funds=sorted(((ticker, ter) for ticker, ter in portfolio.ter_by_ticker.items() if ter>0), key=lambda pair: pair[1], reverse=True)
     ax=add_axes(fig, 0.11, 0.205, 0.38, 0.11)
-    style_axes(ax, 'Koszty funduszy (TER % rocznie)')
+    style_axes(ax, tr('Fund costs (TER % per year)', 'Koszty funduszy (TER % rocznie)'))
     ax.grid(axis='y', visible=False)
     if funds:
         names=[name for name, _ in funds][:8]
@@ -854,21 +944,29 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
             ax.text(value, position, f" {fmt_number(value, 3)}%", va='center', fontsize=6.8, color=MUTED)
         ax.set_xlim(0, max(values)*1.3)
         ax.set_ylim(max(len(names), 4)-0.5, -0.5)
-        canvas.text(0.55, 0.285, 'Szacunkowy koszt TER', fontsize=8, color=MUTED, va='center')
-        canvas.text(0.55, 0.26, f"{fmt_money(summary['ter_cost_per_year'], currency)} rocznie", fontsize=11, fontweight='bold', color=INK, va='center')
-        canvas.text(0.55, 0.235, f"średnio {fmt_pct(summary['weighted_ter'], 3)} wartości portfela", fontsize=7.5, color=MUTED, va='center')
-        canvas.text(0.55, 0.21, 'Informacyjnie - ceny już są pomniejszone o koszty funduszy.', fontsize=6.8, color=MUTED, va='center')
+        canvas.text(0.55, 0.285, tr('Estimated TER cost', 'Szacunkowy koszt TER'), fontsize=8, color=MUTED, va='center')
+        canvas.text(0.55, 0.26, tr(f"{fmt_money(summary['ter_cost_per_year'], currency)} per year", f"{fmt_money(summary['ter_cost_per_year'], currency)} rocznie"),
+                    fontsize=11, fontweight='bold', color=INK, va='center')
+        canvas.text(0.55, 0.235, tr(f"on average {fmt_pct(summary['weighted_ter'], 3)} of portfolio value", f"średnio {fmt_pct(summary['weighted_ter'], 3)} wartości portfela"),
+                    fontsize=7.5, color=MUTED, va='center')
+        canvas.text(0.55, 0.21, tr('For information only - prices are already net of fund costs.', 'Informacyjnie - ceny już są pomniejszone o koszty funduszy.'),
+                    fontsize=6.8, color=MUTED, va='center')
     else:
-        empty_note(ax, 'Brak danych o TER (ter_json)')
+        empty_note(ax, tr('No TER data (ter_json)', 'Brak danych o TER (ter_json)'))
 
     notes=[
-        'Jak czytać raport',
-        '• Wartość bieżąca = koszt nabycia posiadanych aktywów + zysk niezrealizowany; nie obejmuje gotówki po sprzedaży.',
-        '• TWR (zwrot ważony czasem) mierzy, jak poradziły sobie inwestycje - nie zależy od terminów wpłat.',
-        '   IRR (ważony kwotą) mierzy wynik inwestora z uwzględnieniem terminów wpłat. Oba są skumulowane za okres;',
-        '   stopa roczna podawana jest dopiero od okresu co najmniej roku.',
-        '• Częściowa sprzedaż liczona średnim kosztem nabycia - to nie jest dokument do rozliczeń podatkowych.',
-        f'• Wszystkie kwoty przeliczono na {currency} po kursie z danego dnia.',
+        tr('How to read this report', 'Jak czytać raport'),
+        tr('• Current value = cost basis of held assets + unrealized profit; it does not include cash from sales.',
+           '• Wartość bieżąca = koszt nabycia posiadanych aktywów + zysk niezrealizowany; nie obejmuje gotówki po sprzedaży.'),
+        tr('• TWR (time-weighted return) measures how the investments performed - it does not depend on contribution timing.',
+           '• TWR (zwrot ważony czasem) mierzy, jak poradziły sobie inwestycje - nie zależy od terminów wpłat.'),
+        tr("   IRR (money-weighted) measures the investor's result, taking contribution timing into account. Both are cumulative over the period;",
+           '   IRR (ważony kwotą) mierzy wynik inwestora z uwzględnieniem terminów wpłat. Oba są skumulowane za okres;'),
+        tr('   an annual rate is shown only for periods of at least one year.',
+           '   stopa roczna podawana jest dopiero od okresu co najmniej roku.'),
+        tr('• Partial sales use the average cost basis - this is not a document for tax filing.',
+           '• Częściowa sprzedaż liczona średnim kosztem nabycia - to nie jest dokument do rozliczeń podatkowych.'),
+        tr(f"• All amounts are converted to {currency} at that day's exchange rate.", f'• Wszystkie kwoty przeliczono na {currency} po kursie z danego dnia.'),
     ]
     canvas.text(MARGIN, 0.14, notes[0], fontsize=8, fontweight='bold', color=INK, va='top')
     for number, note in enumerate(notes[1:]):
@@ -902,6 +1000,17 @@ def money_cell(value, decimals: int=2):
 
 def subtitle(canvas, text: str):
     canvas.text(MARGIN, 0.925, text, fontsize=7.8, color=MUTED, va='center')
+
+
+def fit_items(prefix: str, items: list, limit: int=SUBTITLE_MAX_CHARS, separator: str='   ·   ') -> str:
+    """prefix i tyle pierwszych items, ile mieści się w limit znaków - cięcie następuje między
+    pozycjami, nigdy w środku słowa, a linia nie wychodzi poza stronę."""
+    text=prefix
+    for item in items:
+        if len(text)+len(separator)+len(item)>limit:
+            break
+        text+=separator+item
+    return text
 
 
 def heading(canvas, y: float, text: str):
@@ -1040,16 +1149,17 @@ def period_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> l
     wartości None."""
     end=index[-1]
     first=index[1]
+    year_to_date=tr('Year to date', 'Od początku roku')
     periods=[
-        ('1 miesiąc', end-pd.DateOffset(months=1)),
-        ('3 miesiące', end-pd.DateOffset(months=3)),
-        ('6 miesięcy', end-pd.DateOffset(months=6)),
-        ('Od początku roku', pd.Timestamp(end.year, 1, 1)-pd.DateOffset(days=1)),
-        ('1 rok', end-pd.DateOffset(years=1)),
-        ('2 lata', end-pd.DateOffset(years=2)),
-        ('3 lata', end-pd.DateOffset(years=3)),
-        ('5 lat', end-pd.DateOffset(years=5)),
-        ('Od początku', index[0]),
+        (tr('1 month', '1 miesiąc'), end-pd.DateOffset(months=1)),
+        (tr('3 months', '3 miesiące'), end-pd.DateOffset(months=3)),
+        (tr('6 months', '6 miesięcy'), end-pd.DateOffset(months=6)),
+        (year_to_date, pd.Timestamp(end.year, 1, 1)-pd.DateOffset(days=1)),
+        (tr('1 year', '1 rok'), end-pd.DateOffset(years=1)),
+        (tr('2 years', '2 lata'), end-pd.DateOffset(years=2)),
+        (tr('3 years', '3 lata'), end-pd.DateOffset(years=3)),
+        (tr('5 years', '5 lat'), end-pd.DateOffset(years=5)),
+        (tr('Since inception', 'Od początku'), index[0]),
     ]
 
     def period_return(twr, start):
@@ -1060,7 +1170,7 @@ def period_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> l
     for label, wanted in periods:
         row=dict(label=label, start=None, twr=None, annual=None, profit=None, dividends=None, contributions=None, benchmark=None)
         # "Od początku roku" przy portfelu młodszym niż rok kalendarzowy = od początku portfela.
-        if label=='Od początku roku' and wanted<index[0]:
+        if label==year_to_date and wanted<index[0]:
             wanted=index[0]
         if wanted>=index[0]:
             start=index[index<=wanted][-1]
@@ -1224,9 +1334,29 @@ def source_correlations(sources: list) -> pd.DataFrame:
     return pd.DataFrame(columns).corr(min_periods=MIN_WEEKS_FOR_CORRELATION)
 
 
+# Operacje w transakcjach to kody (nie teksty), żeby logika raportu nie zależała od języka;
+# etykietę w języku raportu daje operation_label.
+OPERATION_LABELS={
+    'buy': ('Buy', 'Zakup'),
+    'sell': ('Sell', 'Sprzedaż'),
+    'early_redemption': ('Early redemption', 'Przedterm. wykup'),
+    'deposit': ('Deposit', 'Wpłata'),
+    'withdrawal': ('Withdrawal', 'Wypłata'),
+    'dividend': ('Dividend', 'Dywidenda'),
+    'dividend_tax': ('Dividend tax', 'Podatek od dyw.'),
+    'sell_tax': ('Tax on sale', 'Podatek od sprz.'),
+}
+
+
+def operation_label(code: str) -> str:
+    english, polish=OPERATION_LABELS[code]
+    return tr(english, polish)
+
+
 def collect_transactions(portfolio: Portfolio) -> list:
     """Wszystkie zapisane operacje ze wszystkich źródeł, chronologicznie. Kwoty w walucie
-    zapisu (nie przeliczone na walutę raportu)."""
+    zapisu (nie przeliczone na walutę raportu). operation to kod z OPERATION_LABELS, a note jest
+    składane w aktywnym języku raportu."""
     names=_source_names(list(portfolio.sources_by_directory))
     rows=list()
 
@@ -1240,11 +1370,12 @@ def collect_transactions(portfolio: Portfolio) -> list:
         if isinstance(source, PolishRetailBonds):
             for date, row in source.dataframe.iterrows():
                 units=row[source.CSV_AMOUNT_OF_UNITS_COLUMN]
-                note=f"kupon {fmt_number(row[source.CSV_INITIAL_COUPON_COLUMN])}%"+(', zamiana' if row[source.CSV_IS_SWAPPED_COLUMN] else '')
-                add(date, directory, row[source.CSV_TICKER_COLUMN], 'Zakup', units, 100.0, units*100.0, 'PLN', note)
+                coupon=fmt_number(row[source.CSV_INITIAL_COUPON_COLUMN])
+                note=tr(f"coupon {coupon}%", f"kupon {coupon}%")+(tr(', swapped', ', zamiana') if row[source.CSV_IS_SWAPPED_COLUMN] else '')
+                add(date, directory, row[source.CSV_TICKER_COLUMN], 'buy', units, 100.0, units*100.0, 'PLN', note)
             for (bought, code), cancellations in source.cancellations.items():
                 for cancel_date, units in cancellations:
-                    add(cancel_date, directory, code, 'Przedterm. wykup', units, currency='PLN', note=f"zakup {bought:%Y-%m-%d}")
+                    add(cancel_date, directory, code, 'early_redemption', units, currency='PLN', note=tr(f"purchased {bought:%Y-%m-%d}", f"zakup {bought:%Y-%m-%d}"))
             continue
 
         for _, row in source.dataframe.iterrows():
@@ -1252,30 +1383,29 @@ def collect_transactions(portfolio: Portfolio) -> list:
             date=row[source.CSV_DATE_COLUMN]
             instrument=row[source.CSV_TICKER_COLUMN]
             if isinstance(source, BankAccount):
-                operation={'deposit': 'Wpłata', 'withdrawal': 'Wypłata'}.get(state)
-                if operation:
-                    add(date, directory, instrument, operation, amount=row[source.CSV_AMOUNT_COLUMN], currency=portfolio.currency_to)
+                if state in ('deposit', 'withdrawal'):
+                    add(date, directory, instrument, state, amount=row[source.CSV_AMOUNT_COLUMN], currency=portfolio.currency_to)
                 continue
             currency=source.currency_by_ticker.get(instrument, '')
             units=row.get(source.CSV_AMOUNT_OF_UNITS_COLUMN)
             if state in ('buy', 'sell') and isinstance(source, Commodity):
                 if state=='buy':
-                    add(date, directory, instrument, 'Zakup', units, amount=row.get(source.CSV_MONEY_INVESTED_COLUMN),
+                    add(date, directory, instrument, 'buy', units, amount=row.get(source.CSV_MONEY_INVESTED_COLUMN),
                         currency=row.get(source.CSV_CURRENCY_COLUMN), note=str(row.get(source.CSV_UNIT_COLUMN, '')).replace('_', ' '))
                 else:
-                    add(date, directory, instrument, 'Sprzedaż', units, currency=currency, note='wg kursu zamknięcia')
+                    add(date, directory, instrument, 'sell', units, currency=currency, note=tr('at the closing price', 'wg kursu zamknięcia'))
             elif state in ('buy', 'sell'):
                 price=row.get(source.CSV_PRICE_OF_UNIT_COLUMN)
                 fee=row.get(source.CSV_FEE_COLUMN)
                 fee=0.0 if fee is None or pd.isna(fee) or state=='sell' else float(fee)
-                add(date, directory, instrument, 'Zakup' if state=='buy' else 'Sprzedaż', units, price,
-                    float(units)*float(price)*(1.0+fee), currency, f"prowizja {fmt_pct(fee*100.0)}" if fee else '')
+                add(date, directory, instrument, state, units, price,
+                    float(units)*float(price)*(1.0+fee), currency, tr(f"fee {fmt_pct(fee*100.0)}", f"prowizja {fmt_pct(fee*100.0)}") if fee else '')
             elif state=='dividend' and isinstance(source, Stock):
-                add(date, directory, instrument, 'Dywidenda', amount=row.get(source.CSV_DIVIDEND_COLUMN), currency=currency)
+                add(date, directory, instrument, 'dividend', amount=row.get(source.CSV_DIVIDEND_COLUMN), currency=currency)
             elif state=='dividend_tax' and isinstance(source, Stock):
-                add(date, directory, instrument, 'Podatek od dyw.', amount=row.get(source.CSV_DIVIDEND_TAX_COLUMN), currency=currency)
+                add(date, directory, instrument, 'dividend_tax', amount=row.get(source.CSV_DIVIDEND_TAX_COLUMN), currency=currency)
             elif state=='sell_tax':
-                add(date, directory, instrument, 'Podatek od sprz.', amount=row.get(source.CSV_SELL_TAX_COLUMN), currency=currency)
+                add(date, directory, instrument, 'sell_tax', amount=row.get(source.CSV_SELL_TAX_COLUMN), currency=currency)
     rows.sort(key=lambda row: row['date'])
     return rows
 
@@ -1323,17 +1453,20 @@ def fetch_prices(ticker: str, start: pd.Timestamp, cache_dir: str=None, force_re
 # --------------------------------------------------------------------------------------------
 
 def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
-    fig, canvas=new_page('Wyniki w okresach')
+    fig, canvas=new_page(tr('Performance by period', 'Wyniki w okresach'))
     currency=summary['currency']
     series=summary['series']
     benchmark=summary['benchmark']
     benchmark_twr=None if benchmark is None else benchmark['twr']
-    subtitle(canvas, f"Okresy kończą się {summary['end']:%Y-%m-%d}. „{DASH}” = portfel nie ma tak długiej historii. Roczna stopa tylko dla okresów od roku.")
+    subtitle(canvas, tr(f"Periods end on {summary['end']:%Y-%m-%d}. “{DASH}” = the portfolio does not have that much history. Annual rate only for periods of a year or more.",
+                        f"Okresy kończą się {summary['end']:%Y-%m-%d}. „{DASH}” = portfel nie ma tak długiej historii. Roczna stopa tylko dla okresów od roku."))
 
-    headers=['Okres', 'Od', 'TWR', 'TWR rocznie', f'Zysk ({currency})', 'Dywidendy', 'Wpłaty netto']
+    headers=[tr('Period', 'Okres'), tr('From', 'Od'), 'TWR', tr('TWR annual', 'TWR rocznie'), tr(f'Profit ({currency})', f'Zysk ({currency})'),
+             tr('Dividends', 'Dywidendy'), tr('Net contributions', 'Wpłaty netto')]
     widths=[0.18, 0.12, 0.12, 0.13, 0.16, 0.14, 0.15]
     if benchmark is not None:
-        headers=['Okres', 'Od', 'TWR', 'TWR roczn.', 'Zysk', 'Dywidendy', 'Wpłaty', f'{benchmark_name}'[:10], 'Różnica']
+        headers=[tr('Period', 'Okres'), tr('From', 'Od'), 'TWR', tr('TWR ann.', 'TWR roczn.'), tr('Profit', 'Zysk'), tr('Dividends', 'Dywidendy'),
+                 tr('Contrib.', 'Wpłaty'), f'{benchmark_name}'[:10], tr('Diff.', 'Różnica')]
         widths=[0.15, 0.11, 0.09, 0.11, 0.12, 0.10, 0.12, 0.09, 0.11]
     aligns=['left', 'left']+['right']*(len(headers)-2)
     rows=list()
@@ -1350,7 +1483,7 @@ def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
     quarterly=(quarterly/quarterly.shift(1).fillna(1.0)-1.0)*100.0
     labels=[f"Q{date.quarter} {date.year}" for date in quarterly.index]
     ax=add_axes(fig, 0.11, 0.43, 0.83, 0.20)
-    style_axes(ax, 'Zwrot kwartalny, TWR (%)')
+    style_axes(ax, tr('Quarterly return, TWR (%)', 'Zwrot kwartalny, TWR (%)'))
     positions=np.arange(len(quarterly))
     if benchmark is None:
         ax.bar(positions, quarterly.values, color=[sign_color(v) for v in quarterly.values], width=0.6)
@@ -1361,7 +1494,7 @@ def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
     else:
         other=(1.0+benchmark_twr.iloc[1:]/100.0).resample('QE').last()
         other=(other/other.shift(1).fillna(1.0)-1.0)*100.0
-        ax.bar(positions-0.2, quarterly.values, color=CATEGORICAL_COLORS[0], width=0.4, label='Portfel')
+        ax.bar(positions-0.2, quarterly.values, color=CATEGORICAL_COLORS[0], width=0.4, label=tr('Portfolio', 'Portfel'))
         ax.bar(positions+0.2, other.values, color=CATEGORICAL_COLORS[2], width=0.4, label=benchmark_name)
         ax.legend(loc='upper left', fontsize=7.2, frameon=False)
     step=max(1, len(labels)//10)
@@ -1371,7 +1504,7 @@ def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
     number_axis(ax, '%', 1)
 
     ax=add_axes(fig, 0.11, 0.09, 0.83, 0.27)
-    style_axes(ax, f'Wkład źródeł w skumulowany zysk ({currency})')
+    style_axes(ax, tr(f'Contribution of sources to cumulative profit ({currency})', f'Wkład źródeł w skumulowany zysk ({currency})'))
     names=_source_names(list(summary['source_profit']))
     for number, (directory, profit) in enumerate(summary['source_profit'].items()):
         ax.plot(profit.index, profit, lw=1.3, color=CATEGORICAL_COLORS[number%len(CATEGORICAL_COLORS)],
@@ -1387,7 +1520,8 @@ def pages_monthly(summary: dict, benchmark_name: str) -> list:
     currency=summary['currency']
     benchmark=summary['benchmark']
     rows=monthly_table(summary['series']['value'].index, summary['series'], None if benchmark is None else benchmark['twr'])
-    headers=['Miesiąc', f'Wartość na koniec ({currency})', 'Wpłaty netto', f'Zysk ({currency})', 'Dywidendy', 'TWR']
+    headers=[tr('Month', 'Miesiąc'), tr(f'End value ({currency})', f'Wartość na koniec ({currency})'), tr('Net contributions', 'Wpłaty netto'),
+             tr(f'Profit ({currency})', f'Zysk ({currency})'), tr('Dividends', 'Dywidendy'), 'TWR']
     widths=[0.13, 0.23, 0.18, 0.18, 0.16, 0.12]
     if benchmark is not None:
         headers.append(f'{benchmark_name}'[:12])
@@ -1396,8 +1530,9 @@ def pages_monthly(summary: dict, benchmark_name: str) -> list:
     chunks=chunked(rows, MONTHS_PER_PAGE)
     figures=list()
     for number, chunk in enumerate(chunks, start=1):
-        fig, canvas=new_page(page_title('Miesiąc po miesiącu', number, len(chunks)))
-        subtitle(canvas, 'Od najnowszego. Wpłaty netto = zmiana kosztu nabycia posiadanych aktywów w miesiącu.')
+        fig, canvas=new_page(page_title(tr('Month by month', 'Miesiąc po miesiącu'), number, len(chunks)))
+        subtitle(canvas, tr('Newest first. Net contributions = change in the cost basis of held assets during the month.',
+                            'Od najnowszego. Wpłaty netto = zmiana kosztu nabycia posiadanych aktywów w miesiącu.'))
         table=list()
         for row in chunk:
             cells=[row['month'], fmt_number(row['value']), fmt_number(row['contributions'], 2, True), money_cell(row['profit']),
@@ -1415,33 +1550,34 @@ def pages_monthly(summary: dict, benchmark_name: str) -> list:
 # --------------------------------------------------------------------------------------------
 
 def page_risk(summary: dict, risk: dict, risk_free: float) -> plt.Figure:
-    fig, canvas=new_page('Analiza ryzyka')
+    fig, canvas=new_page(tr('Risk analysis', 'Analiza ryzyka'))
     twr=summary['series']['twr']
-    subtitle(canvas, f"Zwroty dni roboczych z indeksu TWR ({risk['observations']} obserwacji); stopa wolna od ryzyka: {fmt_pct(risk_free)} rocznie.")
+    subtitle(canvas, tr(f"Business-day returns from the TWR index ({risk['observations']} observations); risk-free rate: {fmt_pct(risk_free)} per year.",
+                        f"Zwroty dni roboczych z indeksu TWR ({risk['observations']} obserwacji); stopa wolna od ryzyka: {fmt_pct(risk_free)} rocznie."))
 
     def day(value):
         return (DASH, DASH) if value is None else (opt_pct(value[1]), f"{value[0]:%Y-%m-%d}")
 
     cards=[
-        ('Zmienność (rocznie)', opt_pct(risk['volatility'], 2, False), 'odchylenie std. zwrotów', INK),
-        ('Wskaźnik Sharpe\'a', opt_number(risk['sharpe']), 'nadwyżkowy zwrot / zmienność', INK),
-        ('Wskaźnik Sortino', opt_number(risk['sortino']), 'liczy tylko odchylenia w dół', INK),
-        ('Wskaźnik Calmara', opt_number(risk['calmar']), 'CAGR / maks. obsun. (od roku)', INK),
-        ('VaR 95% (1 dzień)', opt_pct(risk['var95']), 'gorzej tylko w 5% dni', INK),
-        ('CVaR 95% (1 dzień)', opt_pct(risk['cvar95']), 'średnia z najgorszych 5% dni', INK),
-        ('Najlepszy dzień', *day(risk['best_day']), INK),
-        ('Najgorszy dzień', *day(risk['worst_day']), INK),
-        ('Dni na plusie', opt_pct(risk['positive_days'], 1, False), 'wśród dni ze zmianą', INK),
-        ('Miesiące na plusie', opt_pct(risk['positive_months'], 1, False), 'wszystkie miesiące historii', INK),
-        ('Maks. obsunięcie', opt_pct(risk['max_drawdown'], 2, False), f"{risk['max_drawdown_date']:%Y-%m-%d}", INK),
-        ('Obecne obsunięcie', opt_pct(risk['current_drawdown'], 2, False), 'od ostatniego szczytu TWR', INK),
+        (tr('Volatility (annual)', 'Zmienność (rocznie)'), opt_pct(risk['volatility'], 2, False), tr('std. dev. of returns', 'odchylenie std. zwrotów'), INK),
+        (tr("Sharpe ratio", "Wskaźnik Sharpe'a"), opt_number(risk['sharpe']), tr('excess return / volatility', 'nadwyżkowy zwrot / zmienność'), INK),
+        (tr('Sortino ratio', 'Wskaźnik Sortino'), opt_number(risk['sortino']), tr('counts only downside deviation', 'liczy tylko odchylenia w dół'), INK),
+        (tr('Calmar ratio', 'Wskaźnik Calmara'), opt_number(risk['calmar']), tr('CAGR / max drawdown (from 1 year)', 'CAGR / maks. obsun. (od roku)'), INK),
+        (tr('VaR 95% (1 day)', 'VaR 95% (1 dzień)'), opt_pct(risk['var95']), tr('worse only on 5% of days', 'gorzej tylko w 5% dni'), INK),
+        (tr('CVaR 95% (1 day)', 'CVaR 95% (1 dzień)'), opt_pct(risk['cvar95']), tr('average of the worst 5% of days', 'średnia z najgorszych 5% dni'), INK),
+        (tr('Best day', 'Najlepszy dzień'), *day(risk['best_day']), INK),
+        (tr('Worst day', 'Najgorszy dzień'), *day(risk['worst_day']), INK),
+        (tr('Positive days', 'Dni na plusie'), opt_pct(risk['positive_days'], 1, False), tr('among days with a change', 'wśród dni ze zmianą'), INK),
+        (tr('Positive months', 'Miesiące na plusie'), opt_pct(risk['positive_months'], 1, False), tr('all months of history', 'wszystkie miesiące historii'), INK),
+        (tr('Max drawdown', 'Maks. obsunięcie'), opt_pct(risk['max_drawdown'], 2, False), f"{risk['max_drawdown_date']:%Y-%m-%d}", INK),
+        (tr('Current drawdown', 'Obecne obsunięcie'), opt_pct(risk['current_drawdown'], 2, False), tr('from the last TWR peak', 'od ostatniego szczytu TWR'), INK),
     ]
     draw_cards(canvas, 0.905, cards)
     paragraphs(canvas, 0.643, [short_history_warning(summary['days'])], color=WARNING, size=7.4)
 
     returns=trading_day_returns(twr)*100.0
     ax=add_axes(fig, 0.11, 0.45, 0.83, 0.15)
-    style_axes(ax, 'Rozkład dziennych zwrotów (%)')
+    style_axes(ax, tr('Distribution of daily returns (%)', 'Rozkład dziennych zwrotów (%)'))
     if len(returns)>=MIN_RISK_OBSERVATIONS:
         # Liczba słupków rośnie z liczbą obserwacji - 60 przy kilkudziesięciu dniach daje grzebień.
         ax.hist(returns, bins=int(np.clip(round(2*np.sqrt(len(returns))), 12, 60)), color=CATEGORICAL_COLORS[0])
@@ -1449,14 +1585,15 @@ def page_risk(summary: dict, risk: dict, risk_free: float) -> plt.Figure:
         ax.axvline(risk['var95'], color=COLOR_CRITICAL, lw=1.0, ls='--')
         ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: fmt_number(value, 1)))
     else:
-        empty_note(ax, 'Za krótka historia')
+        empty_note(ax, tr('History too short', 'Za krótka historia'))
 
     long_enough=summary['days']>=MIN_ROLLING_HISTORY_DAYS
-    too_short=f"Za krótka historia: wykres pojawi się od {MIN_ROLLING_HISTORY_DAYS} dni (teraz {summary['days']})."
+    too_short=tr(f"History too short: the chart appears from {MIN_ROLLING_HISTORY_DAYS} days (now {summary['days']}).",
+                 f"Za krótka historia: wykres pojawi się od {MIN_ROLLING_HISTORY_DAYS} dni (teraz {summary['days']}).")
 
     rolling=returns.rolling(ROLLING_VOLATILITY_OBSERVATIONS).std()*np.sqrt(TRADING_DAYS)
     ax=add_axes(fig, 0.11, 0.26, 0.83, 0.13)
-    style_axes(ax, 'Zmienność krocząca z 3 miesięcy (% rocznie)')
+    style_axes(ax, tr('Rolling 3-month volatility (% per year)', 'Zmienność krocząca z 3 miesięcy (% rocznie)'))
     if long_enough and rolling.notna().any():
         ax.plot(rolling.index, rolling, color=CATEGORICAL_COLORS[1], lw=1.3)
         ax.set_ylim(bottom=0)
@@ -1468,7 +1605,7 @@ def page_risk(summary: dict, risk: dict, risk_free: float) -> plt.Figure:
     index=1.0+twr/100.0
     rolling_return=(index/index.shift(ROLLING_WINDOW_DAYS)-1.0)*100.0
     ax=add_axes(fig, 0.11, 0.07, 0.83, 0.13)
-    style_axes(ax, 'Kroczący zwrot 3-miesięczny, TWR (%)')
+    style_axes(ax, tr('Rolling 3-month return, TWR (%)', 'Kroczący zwrot 3-miesięczny, TWR (%)'))
     if long_enough and rolling_return.notna().any():
         ax.plot(rolling_return.index, rolling_return, color=CATEGORICAL_COLORS[0], lw=1.3)
         ax.fill_between(rolling_return.index, rolling_return, 0, where=rolling_return<0, color=COLOR_CRITICAL, alpha=0.2, lw=0)
@@ -1481,70 +1618,73 @@ def page_risk(summary: dict, risk: dict, risk_free: float) -> plt.Figure:
 
 
 def page_drawdowns(summary: dict) -> plt.Figure:
-    fig, canvas=new_page('Obsunięcia')
+    fig, canvas=new_page(tr('Drawdowns', 'Obsunięcia'))
     twr=summary['series']['twr']
-    subtitle(canvas, 'Spadki indeksu TWR od szczytu - wpłaty i wypłaty nie liczą się jako zysk ani strata.')
+    subtitle(canvas, tr('Declines of the TWR index from its peak - deposits and withdrawals do not count as profit or loss.',
+                        'Spadki indeksu TWR od szczytu - wpłaty i wypłaty nie liczą się jako zysk ani strata.'))
     drawdown=drawdown_series(twr)
     ax=add_axes(fig, 0.11, 0.68, 0.83, 0.20)
-    style_axes(ax, 'Obsunięcie od szczytu (%)')
+    style_axes(ax, tr('Drawdown from peak (%)', 'Obsunięcie od szczytu (%)'))
     ax.fill_between(drawdown.index, drawdown, 0, color=COLOR_CRITICAL, alpha=0.35, lw=0)
     ax.plot(drawdown.index, drawdown, color=COLOR_CRITICAL, lw=1.0)
     date_axis(ax)
     number_axis(ax, '%', 1)
 
-    heading(canvas, 0.62, 'Największe obsunięcia')
+    heading(canvas, 0.62, tr('Largest drawdowns', 'Największe obsunięcia'))
     episodes=drawdown_episodes(twr)
     if not episodes:
-        notes_block(canvas, 0.595, ['Brak obsunięć głębszych niż 0,01%.'], size=8)
+        notes_block(canvas, 0.595, [tr('No drawdowns deeper than 0.01%.', 'Brak obsunięć głębszych niż 0,01%.')], size=8)
         return fig
     rows=[[
         str(number), f"{row['peak']:%Y-%m-%d}", f"{row['trough']:%Y-%m-%d}",
-        'trwa' if row['recovery'] is None else f"{row['recovery']:%Y-%m-%d}",
+        tr('ongoing', 'trwa') if row['recovery'] is None else f"{row['recovery']:%Y-%m-%d}",
         (fmt_pct(row['depth']), COLOR_CRITICAL), str((row['trough']-row['peak']).days), str(row['days']),
     ] for number, row in enumerate(episodes, start=1)]
-    draw_table(canvas, 0.60, ['Nr', 'Szczyt', 'Dołek', 'Odrobione', 'Głębokość', 'Dni do dołka', 'Dni łącznie'], rows,
+    draw_table(canvas, 0.60, [tr('No.', 'Nr'), tr('Peak', 'Szczyt'), tr('Trough', 'Dołek'), tr('Recovered', 'Odrobione'), tr('Depth', 'Głębokość'),
+                tr('Days to trough', 'Dni do dołka'), tr('Total days', 'Dni łącznie')], rows,
                [0.07, 0.16, 0.16, 0.16, 0.15, 0.15, 0.15], ['left', 'left', 'left', 'left', 'right', 'right', 'right'])
     return fig
 
 
 def page_benchmark(summary: dict, risk: dict, benchmark_name: str, risk_free: float) -> plt.Figure:
-    fig, canvas=new_page(f'Porównanie z benchmarkiem: {benchmark_name}'[:70])
+    fig, canvas=new_page(tr(f'Comparison with benchmark: {benchmark_name}', f'Porównanie z benchmarkiem: {benchmark_name}')[:70])
     currency=summary['currency']
     twr=summary['series']['twr']
     benchmark_twr=summary['benchmark']['twr']
     compare=compare_with_benchmark(twr, benchmark_twr)
     other=compute_risk(benchmark_twr, risk_free)
-    subtitle(canvas, f"Benchmark dostaje te same wpłaty w te same dni. Miary względne z {compare['weeks']} zwrotów tygodniowych.")
+    subtitle(canvas, tr(f"The benchmark receives the same contributions on the same days. Relative measures from {compare['weeks']} weekly returns.",
+                        f"Benchmark dostaje te same wpłaty w te same dni. Miary względne z {compare['weeks']} zwrotów tygodniowych."))
 
     cards=[
-        ('Beta', opt_number(compare['beta']), 'wrażliwość na ruchy benchmarku', INK),
-        ('Alfa (rocznie)', opt_pct(compare['alpha']), 'zwrot ponad wynikający z bety', INK),
-        ('Korelacja', opt_number(compare['correlation']), '1,00 = ruch identyczny', INK),
-        ('Tracking error', opt_pct(compare['tracking_error'], 2, False), 'zmienność różnicy, rocznie', INK),
-        ('Information ratio', opt_number(compare['information_ratio']), 'średnia różnica / tracking error', INK),
-        ('Udział we wzrostach', opt_pct(compare['up_capture'], 0, False), 'w tygodniach wzrostu bench.', INK),
-        ('Udział w spadkach', opt_pct(compare['down_capture'], 0, False), 'mniej = lepsza ochrona', INK),
-        ('Tygodnie lepsze', opt_pct(compare['weeks_better'], 0, False), 'portfel powyżej benchmarku', INK),
+        ('Beta', opt_number(compare['beta']), tr('sensitivity to benchmark moves', 'wrażliwość na ruchy benchmarku'), INK),
+        (tr('Alpha (annual)', 'Alfa (rocznie)'), opt_pct(compare['alpha']), tr('return beyond what beta implies', 'zwrot ponad wynikający z bety'), INK),
+        (tr('Correlation', 'Korelacja'), opt_number(compare['correlation']), tr('1.00 = identical moves', '1,00 = ruch identyczny'), INK),
+        ('Tracking error', opt_pct(compare['tracking_error'], 2, False), tr('volatility of the difference, annual', 'zmienność różnicy, rocznie'), INK),
+        ('Information ratio', opt_number(compare['information_ratio']), tr('average difference / tracking error', 'średnia różnica / tracking error'), INK),
+        (tr('Up capture', 'Udział we wzrostach'), opt_pct(compare['up_capture'], 0, False), tr('in weeks the benchmark rose', 'w tygodniach wzrostu bench.'), INK),
+        (tr('Down capture', 'Udział w spadkach'), opt_pct(compare['down_capture'], 0, False), tr('lower = better protection', 'mniej = lepsza ochrona'), INK),
+        (tr('Better weeks', 'Tygodnie lepsze'), opt_pct(compare['weeks_better'], 0, False), tr('portfolio above the benchmark', 'portfel powyżej benchmarku'), INK),
     ]
     draw_cards(canvas, 0.905, cards)
 
     final_profit=float(summary['series']['profit'].iloc[-1])
     other_profit=float(summary['benchmark']['profit'].iloc[-1])
     lines=[
-        ('Zwrot TWR', opt_pct(float(twr.iloc[-1])), opt_pct(float(benchmark_twr.iloc[-1]))),
+        (tr('TWR return', 'Zwrot TWR'), opt_pct(float(twr.iloc[-1])), opt_pct(float(benchmark_twr.iloc[-1]))),
         ('CAGR', opt_pct(risk['cagr']), opt_pct(other['cagr'])),
-        (f'Zysk ({currency})', fmt_number(final_profit, 2, True), fmt_number(other_profit, 2, True)),
-        ('Zmienność', opt_pct(risk['volatility'], 2, False), opt_pct(other['volatility'], 2, False)),
+        (tr(f'Profit ({currency})', f'Zysk ({currency})'), fmt_number(final_profit, 2, True), fmt_number(other_profit, 2, True)),
+        (tr('Volatility', 'Zmienność'), opt_pct(risk['volatility'], 2, False), opt_pct(other['volatility'], 2, False)),
         ('Sharpe', opt_number(risk['sharpe']), opt_number(other['sharpe'])),
         ('Sortino', opt_number(risk['sortino']), opt_number(other['sortino'])),
-        ('Maks. obsunięcie', opt_pct(risk['max_drawdown'], 2, False), opt_pct(other['max_drawdown'], 2, False)),
+        (tr('Max drawdown', 'Maks. obsunięcie'), opt_pct(risk['max_drawdown'], 2, False), opt_pct(other['max_drawdown'], 2, False)),
     ]
-    bottom=draw_table(canvas, 0.73, ['Miara', 'Portfel', benchmark_name[:30]], [list(line) for line in lines], [0.40, 0.30, 0.30], ['left', 'right', 'right'])
+    bottom=draw_table(canvas, 0.73, [tr('Measure', 'Miara'), tr('Portfolio', 'Portfel'), benchmark_name[:30]], [list(line) for line in lines], [0.40, 0.30, 0.30], ['left', 'right', 'right'])
     paragraphs(canvas, bottom-0.012, [short_history_warning(summary['days'])], color=WARNING)
 
     difference=summary['series']['profit']-summary['benchmark']['profit']
     ax=add_axes(fig, 0.11, 0.36, 0.83, 0.15)
-    style_axes(ax, f'Przewaga portfela w zysku ({currency})')
+    style_axes(ax, tr(f'Portfolio profit advantage ({currency})', f'Przewaga portfela w zysku ({currency})'))
     ax.plot(difference.index, difference, color=INK, lw=1.0)
     ax.fill_between(difference.index, difference, 0, where=difference>=0, color=COLOR_GOOD, alpha=0.2, lw=0)
     ax.fill_between(difference.index, difference, 0, where=difference<0, color=COLOR_CRITICAL, alpha=0.2, lw=0)
@@ -1553,7 +1693,7 @@ def page_benchmark(summary: dict, risk: dict, benchmark_name: str, risk_free: fl
     number_axis(ax)
 
     ax=add_axes(fig, 0.25, 0.07, 0.55, 0.22)
-    style_axes(ax, 'Zwroty tygodniowe (%)')
+    style_axes(ax, tr('Weekly returns (%)', 'Zwroty tygodniowe (%)'))
     pairs=compare['pairs']*100.0
     if len(pairs)>=MIN_WEEKS_FOR_CORRELATION:
         ax.scatter(pairs['benchmark'], pairs['portfolio'], s=12, color=CATEGORICAL_COLORS[0], alpha=0.65, lw=0)
@@ -1563,9 +1703,9 @@ def page_benchmark(summary: dict, risk: dict, benchmark_name: str, risk_free: fl
             x=np.array([pairs['benchmark'].min(), pairs['benchmark'].max()])
             ax.plot(x, pairs['portfolio'].mean()+compare['beta']*(x-pairs['benchmark'].mean()), color=CATEGORICAL_COLORS[1], lw=1.2)
         ax.set_xlabel(benchmark_name, fontsize=7.5, color=MUTED)
-        ax.set_ylabel('Portfel', fontsize=7.5, color=MUTED)
+        ax.set_ylabel(tr('Portfolio', 'Portfel'), fontsize=7.5, color=MUTED)
     else:
-        empty_note(ax, 'Za krótka historia')
+        empty_note(ax, tr('History too short', 'Za krótka historia'))
     return fig
 
 
@@ -1579,21 +1719,23 @@ def pages_sources_overview(summary: dict, sources: list) -> list:
     chunks=chunked(sources, SOURCES_PER_TABLE)
     figures=list()
     for number, chunk in enumerate(chunks, start=1):
-        fig, canvas=new_page(page_title('Porównanie źródeł', number, len(chunks)))
-        subtitle(canvas, 'Źródło = katalog z transakcjami. TWR i IRR liczone od pierwszej operacji w danym źródle (różne okresy!).')
+        fig, canvas=new_page(page_title(tr('Source comparison', 'Porównanie źródeł'), number, len(chunks)))
+        subtitle(canvas, tr('Source = directory with transactions. TWR and IRR are computed from the first operation in each source (different periods!).',
+                            'Źródło = katalog z transakcjami. TWR i IRR liczone od pierwszej operacji w danym źródle (różne okresy!).'))
         values=[[
             item['name'][:18], f"{item['start']:%Y-%m-%d}", fmt_number(item['current_value']),
             fmt_pct(item['current_value']/total*100.0, 1) if total else DASH, fmt_number(item['invested']),
             money_cell(item['revenue']), pct_cell(item['return_on_capital'], 1),
         ] for item in chunk]
-        bottom=draw_table(canvas, 0.905, ['Źródło', 'Od', f'Wartość ({currency})', 'Udział', 'Koszt', 'Zysk', 'Zysk / kapitał'],
+        bottom=draw_table(canvas, 0.905, [tr('Source', 'Źródło'), tr('From', 'Od'), tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share', 'Udział'),
+                                          tr('Cost', 'Koszt'), tr('Profit', 'Zysk'), tr('Profit / capital', 'Zysk / kapitał')],
                           values, [0.20, 0.13, 0.17, 0.09, 0.15, 0.13, 0.13], ['left', 'left']+['right']*5, font_size=7.5)
         risks=[[
             item['name'][:18], pct_cell(item['twr']), pct_cell(item['irr']), opt_pct(item['risk']['cagr']),
             opt_pct(item['risk']['volatility'], 2, False), opt_number(item['risk']['sharpe']),
             opt_pct(item['risk']['max_drawdown'], 2, False),
         ] for item in chunk]
-        bottom=draw_table(canvas, bottom-0.025, ['Źródło', 'TWR', 'IRR', 'CAGR', 'Zmienność', 'Sharpe', 'Maks. obsun.'],
+        bottom=draw_table(canvas, bottom-0.025, [tr('Source', 'Źródło'), 'TWR', 'IRR', 'CAGR', tr('Volatility', 'Zmienność'), 'Sharpe', tr('Max drawdown', 'Maks. obsun.')],
                           risks, [0.22, 0.13, 0.13, 0.13, 0.14, 0.11, 0.14], ['left']+['right']*6, font_size=7.5)
         paragraphs(canvas, bottom-0.015, [short_history_warning(summary['days'])], color=WARNING)
         figures.append(fig)
@@ -1601,7 +1743,7 @@ def pages_sources_overview(summary: dict, sources: list) -> list:
 
 
 def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
-    fig, canvas=new_page('Źródła w czasie i korelacje')
+    fig, canvas=new_page(tr('Sources over time and correlations', 'Źródła w czasie i korelacje'))
     currency=summary['currency']
     index=summary['series']['value'].index
     colors=[CATEGORICAL_COLORS[i%len(CATEGORICAL_COLORS)] for i in range(len(sources))]
@@ -1609,7 +1751,7 @@ def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
     values=np.vstack([item['full_series']['value'].clip(lower=0.0).to_numpy() for item in sources])
 
     ax=add_axes(fig, 0.11, 0.70, 0.83, 0.21)
-    style_axes(ax, f'Wartość wg źródeł ({currency})')
+    style_axes(ax, tr(f'Value by source ({currency})', f'Wartość wg źródeł ({currency})'))
     ax.stackplot(index, values, colors=colors, labels=labels, alpha=0.9)
     date_axis(ax)
     number_axis(ax)
@@ -1618,7 +1760,7 @@ def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
     totals=values.sum(axis=0)
     shares=np.divide(values, totals, out=np.zeros_like(values), where=totals>0)*100.0
     ax=add_axes(fig, 0.11, 0.49, 0.83, 0.15)
-    style_axes(ax, 'Udział źródeł w wartości portfela (%)')
+    style_axes(ax, tr('Share of sources in portfolio value (%)', 'Udział źródeł w wartości portfela (%)'))
     ax.stackplot(index, shares, colors=colors, alpha=0.9)
     ax.set_ylim(0, 100)
     date_axis(ax)
@@ -1627,7 +1769,7 @@ def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
     correlation=source_correlations(sources)
     count=len(correlation)
     ax=add_axes(fig, 0.27, 0.07, 0.58, 0.30)
-    ax.set_title('Korelacja zwrotów tygodniowych', loc='left', fontsize=9.5, fontweight='bold', color=INK, pad=6)
+    ax.set_title(tr('Correlation of weekly returns', 'Korelacja zwrotów tygodniowych'), loc='left', fontsize=9.5, fontweight='bold', color=INK, pad=6)
     cmap=plt.get_cmap('RdBu_r').with_extremes(bad=CARD)
     ax.imshow(np.ma.masked_invalid(correlation.to_numpy(dtype=float)), cmap=cmap, norm=TwoSlopeNorm(vcenter=0.0, vmin=-1.0, vmax=1.0), aspect='auto')
     ax.set_xticks(range(count))
@@ -1643,39 +1785,44 @@ def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
                 value=correlation.iat[row, column]
                 text=fmt_number(value) if np.isfinite(value) else DASH
                 ax.text(column, row, text, ha='center', va='center', fontsize=7, color='white' if np.isfinite(value) and abs(value)>0.6 else INK)
-    notes_block(canvas, 0.415, [f'Bliżej 0 lub poniżej = lepsza dywersyfikacja. „{DASH}” = mniej niż {MIN_WEEKS_FOR_CORRELATION} wspólnych tygodni.'])
+    notes_block(canvas, 0.415, [tr(f'Closer to 0 or below = better diversification. “{DASH}” = fewer than {MIN_WEEKS_FOR_CORRELATION} common weeks.',
+                                   f'Bliżej 0 lub poniżej = lepsza dywersyfikacja. „{DASH}” = mniej niż {MIN_WEEKS_FOR_CORRELATION} wspólnych tygodni.')])
     return fig
 
 
 def page_source(summary: dict, item: dict) -> plt.Figure:
-    fig, canvas=new_page(f"Źródło: {item['name']}"[:70])
+    fig, canvas=new_page(tr(f"Source: {item['name']}", f"Źródło: {item['name']}")[:70])
     currency=summary['currency']
     series=item['series']
     risk=item['risk']
-    subtitle(canvas, f"{item['type']}   ·   od {item['start']:%Y-%m-%d}   ·   waluta raportu: {currency}")
+    subtitle(canvas, tr(f"{item['type']}   ·   from {item['start']:%Y-%m-%d}   ·   report currency: {currency}",
+                        f"{item['type']}   ·   od {item['start']:%Y-%m-%d}   ·   waluta raportu: {currency}"))
     cards=[
-        ('Wartość bieżąca', fmt_money(item['current_value'], currency), f"koszt: {fmt_money(item['invested'], currency)}", INK),
-        ('Zysk łącznie', fmt_money(item['revenue'], currency, signed=True), f"{opt_pct(item['return_on_capital'])} kapitału", sign_color(item['revenue'])),
+        (tr('Current value', 'Wartość bieżąca'), fmt_money(item['current_value'], currency),
+         tr(f"cost: {fmt_money(item['invested'], currency)}", f"koszt: {fmt_money(item['invested'], currency)}"), INK),
+        (tr('Total profit', 'Zysk łącznie'), fmt_money(item['revenue'], currency, signed=True),
+         tr(f"{opt_pct(item['return_on_capital'])} of capital", f"{opt_pct(item['return_on_capital'])} kapitału"), sign_color(item['revenue'])),
         ('TWR', fmt_pct(item['twr'], 2, True), f"CAGR: {opt_pct(risk['cagr'])}", sign_color(item['twr'])),
-        ('IRR', opt_pct(item['irr']), 'wg terminów wpłat', INK if _missing(item['irr']) else sign_color(item['irr'])),
-        ('Dywidendy', fmt_money(float(series['dividends'].iloc[-1]), currency), 'otrzymane łącznie', INK),
-        ('Zysk zrealizowany', fmt_money(float(series['realized'].iloc[-1]), currency, signed=True), 'zamknięte/wykupione', INK),
-        ('Zmienność (rocznie)', opt_pct(risk['volatility'], 2, False), f"Sharpe: {opt_number(risk['sharpe'])}", INK),
-        ('Maks. obsunięcie', opt_pct(risk['max_drawdown'], 2, False), f"obecnie {opt_pct(risk['current_drawdown'], 2, False)}", INK),
+        ('IRR', opt_pct(item['irr']), tr('by contribution timing', 'wg terminów wpłat'), INK if _missing(item['irr']) else sign_color(item['irr'])),
+        (tr('Dividends', 'Dywidendy'), fmt_money(float(series['dividends'].iloc[-1]), currency), tr('received in total', 'otrzymane łącznie'), INK),
+        (tr('Realized profit', 'Zysk zrealizowany'), fmt_money(float(series['realized'].iloc[-1]), currency, signed=True), tr('closed/redeemed', 'zamknięte/wykupione'), INK),
+        (tr('Volatility (annual)', 'Zmienność (rocznie)'), opt_pct(risk['volatility'], 2, False), f"Sharpe: {opt_number(risk['sharpe'])}", INK),
+        (tr('Max drawdown', 'Maks. obsunięcie'), opt_pct(risk['max_drawdown'], 2, False),
+         tr(f"now {opt_pct(risk['current_drawdown'], 2, False)}", f"obecnie {opt_pct(risk['current_drawdown'], 2, False)}"), INK),
     ]
     draw_cards(canvas, 0.905, cards)
     paragraphs(canvas, 0.7405, [short_history_warning((summary['end']-item['start']).days)], color=WARNING)
 
     ax=add_axes(fig, 0.11, 0.575, 0.83, 0.13)
-    style_axes(ax, f'Wartość a koszt nabycia ({currency})')
-    ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.4, label='Wartość')
-    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.1, label='Koszt')
+    style_axes(ax, tr(f'Value vs cost basis ({currency})', f'Wartość a koszt nabycia ({currency})'))
+    ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.4, label=tr('Value', 'Wartość'))
+    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.1, label=tr('Cost', 'Koszt'))
     date_axis(ax)
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=6.8, frameon=False)
 
     ax=add_axes(fig, 0.11, 0.405, 0.38, 0.12)
-    style_axes(ax, 'TWR skumulowany (%)')
+    style_axes(ax, tr('Cumulative TWR (%)', 'TWR skumulowany (%)'))
     ax.plot(series['twr'].index, series['twr'], color=CATEGORICAL_COLORS[0], lw=1.3)
     ax.axhline(0, color=GRID, lw=1)
     date_axis(ax)
@@ -1683,22 +1830,24 @@ def page_source(summary: dict, item: dict) -> plt.Figure:
 
     monthly=monthly_totals(series['profit'])
     ax=add_axes(fig, 0.59, 0.405, 0.35, 0.12)
-    style_axes(ax, f'Zysk miesięczny ({currency})')
+    style_axes(ax, tr(f'Monthly profit ({currency})', f'Zysk miesięczny ({currency})'))
     month_bars(ax, monthly, [sign_color(v) for v in monthly.values], max_labels=5)
     ax.axhline(0, color=GRID, lw=1)
     number_axis(ax)
 
-    heading(canvas, 0.355, 'Instrumenty')
+    heading(canvas, 0.355, tr('Instruments', 'Instrumenty'))
     shown=item['instruments'][:13]
     rows=[[
         str(row['key'])[:20], fmt_number(row['value']),
         fmt_pct(row['value']/item['current_value']*100.0, 1) if row['value']>0 and item['current_value'] else DASH,
         fmt_number(row['invested']), money_cell(row['revenue']), pct_cell(row['return_on_capital'], 1),
     ] for row in shown]
-    bottom=draw_table(canvas, 0.338, ['Instrument', f'Wartość ({currency})', 'Udział w źródle', 'Koszt', 'Zysk', 'Zysk / kapitał'],
+    bottom=draw_table(canvas, 0.338, ['Instrument', tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share in source', 'Udział w źródle'), tr('Cost', 'Koszt'),
+                                      tr('Profit', 'Zysk'), tr('Profit / capital', 'Zysk / kapitał')],
                       rows, [0.24, 0.18, 0.16, 0.15, 0.14, 0.13], ['left']+['right']*5, row_height=0.019, font_size=7.4)
     if len(item['instruments'])>len(shown):
-        notes_block(canvas, bottom-0.008, [f"Pokazano {len(shown)} z {len(item['instruments'])} instrumentów; pełna lista w sekcji „Pozycje w portfelu”."])
+        notes_block(canvas, bottom-0.008, [tr(f"Showing {len(shown)} of {len(item['instruments'])} instruments; the full list is in the “Portfolio positions” section.",
+                                              f"Pokazano {len(shown)} z {len(item['instruments'])} instrumentów; pełna lista w sekcji „Pozycje w portfelu”.")])
         bottom-=0.018
     paragraphs(canvas, bottom-0.016, [buy_day_note(item['buy_days'], currency)], color=WARNING)
     return fig
@@ -1720,8 +1869,9 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
     chunks=chunked(tickers, PRICE_CHARTS_PER_PAGE)
     figures=list()
     for number, chunk in enumerate(chunks, start=1):
-        fig, canvas=new_page(page_title('Notowania i transakcje', number, len(chunks)))
-        subtitle(canvas, 'Kurs zamknięcia w walucie notowania. ▲ zakup, ▼ sprzedaż (po cenie z transakcji). Przerywana linia: średni koszt.')
+        fig, canvas=new_page(page_title(tr('Prices and trades', 'Notowania i transakcje'), number, len(chunks)))
+        subtitle(canvas, tr('Closing price in the quote currency. ▲ buy, ▼ sell (at the trade price). Dashed line: average cost.',
+                            'Kurs zamknięcia w walucie notowania. ▲ zakup, ▼ sprzedaż (po cenie z transakcji). Przerywana linia: średni koszt.'))
         for position, ticker in enumerate(chunk):
             row, column=divmod(position, 2)
             ax=add_axes(fig, 0.09+column*0.47, 0.665-row*0.29, 0.38, 0.19)
@@ -1730,17 +1880,19 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
             units, average=position_from_trades(trades)
             quote=str(currency_by_ticker.get(ticker, '')).upper()
             ax.text(0.0, 1.14, f"{ticker} ({quote})", transform=ax.transAxes, fontsize=9, fontweight='bold', color=INK)
-            held='pozycja zamknięta' if average is None else f"{fmt_number(units, 4)} szt. · śr. koszt {fmt_number(average)}"
+            held=tr('position closed', 'pozycja zamknięta') if average is None else tr(f"{fmt_number(units, 4)} units · avg. cost {fmt_number(average)}",
+                                                                                         f"{fmt_number(units, 4)} szt. · śr. koszt {fmt_number(average)}")
             try:
                 close=fetch_prices(ticker, trades.index.min()-pd.DateOffset(days=30), cache_dir, force_refresh)
             except Exception as error:
                 # Brak notowań jednego instrumentu nie może zatrzymać całego raportu.
                 print(f"Uwaga: nie udało się pobrać notowań {ticker}: {error}")
                 ax.text(0.0, 1.04, held, transform=ax.transAxes, fontsize=6.6, color=MUTED)
-                empty_note(ax, 'Nie udało się pobrać notowań')
+                empty_note(ax, tr('Could not fetch prices', 'Nie udało się pobrać notowań'))
                 continue
             last=float(close.iloc[-1])
-            change='' if average is None else f" · ostatnio {fmt_number(last)} ({fmt_pct((last/average-1.0)*100.0, 1, True)})"
+            change='' if average is None else tr(f" · last {fmt_number(last)} ({fmt_pct((last/average-1.0)*100.0, 1, True)})",
+                                                  f" · ostatnio {fmt_number(last)} ({fmt_pct((last/average-1.0)*100.0, 1, True)})")
             ax.text(0.0, 1.04, held+change, transform=ax.transAxes, fontsize=6.6, color=MUTED)
             ax.plot(close.index, close, color=CATEGORICAL_COLORS[0], lw=1.1)
             for state, marker, color in (('buy', '^', COLOR_GOOD), ('sell', 'v', COLOR_CRITICAL)):
@@ -1756,14 +1908,15 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
 
 
 def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, transactions: list) -> plt.Figure:
-    fig, canvas=new_page('Dochód szczegółowo')
+    fig, canvas=new_page(tr('Income in detail', 'Dochód szczegółowo'))
     currency=summary['currency']
     dividends=summary['series']['dividends'].diff().fillna(0.0).iloc[1:]
-    subtitle(canvas, f'Dywidendy po podatku. Tabele wg lat w walucie raportu ({currency}), tabela wg instrumentów w walucie wypłaty.')
+    subtitle(canvas, tr(f'Dividends after tax. Yearly tables in the report currency ({currency}), the per-instrument table in the payout currency.',
+                        f'Dywidendy po podatku. Tabele wg lat w walucie raportu ({currency}), tabela wg instrumentów w walucie wypłaty.'))
 
     years=sorted(set(summary['series']['value'].index[1:].year))[-6:]
 
-    heading(canvas, 0.895, f'Dywidendy wg miesięcy ({currency})')
+    heading(canvas, 0.895, tr(f'Dividends by month ({currency})', f'Dywidendy wg miesięcy ({currency})'))
     rows=list()
     # Grosze tylko gdy kwoty są na tyle małe, że mieszczą się w wąskich kolumnach.
     decimals=2 if dividends.resample('ME').sum().abs().max()<1000 else 0
@@ -1771,9 +1924,9 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
         of_year=dividends[dividends.index.year==year]
         monthly=of_year.groupby(of_year.index.month).sum()
         rows.append([str(year)]+[DASH if abs(monthly.get(month, 0.0))<0.005 else fmt_number(monthly[month], decimals) for month in range(1, 13)]+[fmt_number(of_year.sum())])
-    bottom=draw_table(canvas, 0.878, ['Rok', *MONTH_LABELS, 'Razem'], rows, [0.07]+[0.0675]*12+[0.12], ['left']+['right']*13, font_size=6.8)
+    bottom=draw_table(canvas, 0.878, [tr('Year', 'Rok'), *month_labels(), tr('Total', 'Razem')], rows, [0.07]+[0.0675]*12+[0.12], ['left']+['right']*13, font_size=6.8)
 
-    heading(canvas, bottom-0.03, f'Zysk zrealizowany (z dywidendami) wg źródeł i lat ({currency})')
+    heading(canvas, bottom-0.03, tr(f'Realized profit (with dividends) by source and year ({currency})', f'Zysk zrealizowany (z dywidendami) wg źródeł i lat ({currency})'))
     shown_years=years[-5:]
     rows=list()
     totals={year: 0.0 for year in shown_years}
@@ -1789,17 +1942,17 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
         cells.append(money_cell(float(realized.iloc[-1])))
         rows.append(cells)
     overall=sum(float((item['full_series']['realized']+item['full_series']['dividends']).iloc[-1]) for item in sources)
-    rows.append(['Razem']+[money_cell(totals[year]) for year in shown_years]+[money_cell(overall)])
+    rows.append([tr('Total', 'Razem')]+[money_cell(totals[year]) for year in shown_years]+[money_cell(overall)])
     columns=len(shown_years)+1
-    bottom=draw_table(canvas, bottom-0.047, ['Źródło', *[str(year) for year in shown_years], 'Od początku'], rows[-12:],
+    bottom=draw_table(canvas, bottom-0.047, [tr('Source', 'Źródło'), *[str(year) for year in shown_years], tr('Since inception', 'Od początku')], rows[-12:],
                       [0.28]+[0.72/columns]*columns, ['left']+['right']*columns, font_size=7.4)
 
-    heading(canvas, bottom-0.03, 'Dywidendy wg instrumentów (waluta wypłaty)')
+    heading(canvas, bottom-0.03, tr('Dividends by instrument (payout currency)', 'Dywidendy wg instrumentów (waluta wypłaty)'))
     by_instrument=dict()
     for row in transactions:
-        if row['operation'] in ('Dywidenda', 'Podatek od dyw.') and row['amount'] is not None:
+        if row['operation'] in ('dividend', 'dividend_tax') and row['amount'] is not None:
             entry=by_instrument.setdefault((row['instrument'], row['currency']), dict(gross=0.0, tax=0.0, payments=0))
-            if row['operation']=='Dywidenda':
+            if row['operation']=='dividend':
                 entry['gross']+=row['amount']
                 entry['payments']+=1
             else:
@@ -1808,17 +1961,18 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
         ordered=sorted(by_instrument.items(), key=lambda pair: pair[1]['gross'], reverse=True)[:10]
         rows=[[ticker, quote, str(entry['payments']), fmt_number(entry['gross']), fmt_number(entry['tax']), fmt_number(entry['gross']-entry['tax'])]
               for (ticker, quote), entry in ordered]
-        bottom=draw_table(canvas, bottom-0.047, ['Instrument', 'Waluta', 'Wypłaty', 'Brutto', 'Podatek', 'Netto'], rows,
+        bottom=draw_table(canvas, bottom-0.047, ['Instrument', tr('Currency', 'Waluta'), tr('Payments', 'Wypłaty'), tr('Gross', 'Brutto'), tr('Tax', 'Podatek'), tr('Net', 'Netto')], rows,
                           [0.28, 0.12, 0.12, 0.16, 0.16, 0.16], ['left', 'left']+['right']*4, font_size=7.4)
     else:
-        notes_block(canvas, bottom-0.05, ['Brak dywidend w transakcjach.'], size=8)
+        notes_block(canvas, bottom-0.05, [tr('No dividends in the transactions.', 'Brak dywidend w transakcjach.')], size=8)
         bottom-=0.06
 
     # Skumulowany koszt TER - tylko gdy podano ter_json i zostało miejsce na stronie.
     ter=portfolio.data.get(Portfolio.TER_COST_COLUMN)
     if ter is not None and float(ter.iloc[-1])>0 and bottom>0.24:
         ax=add_axes(fig, 0.11, 0.07, 0.83, bottom-0.14)
-        style_axes(ax, f"Szacunkowe opłaty funduszy narastająco: {fmt_money(float(ter.iloc[-1]), currency)}")
+        style_axes(ax, tr(f"Estimated fund fees, cumulative: {fmt_money(float(ter.iloc[-1]), currency)}",
+                          f"Szacunkowe opłaty funduszy narastająco: {fmt_money(float(ter.iloc[-1]), currency)}"))
         ax.plot(ter.index, ter.astype(float), color=CATEGORICAL_COLORS[1], lw=1.4)
         date_axis(ax)
         number_axis(ax)
@@ -1829,22 +1983,24 @@ def pages_transactions(transactions: list) -> list:
     counts=dict()
     for row in transactions:
         counts[row['operation']]=counts.get(row['operation'], 0)+1
-    summary_line='   ·   '.join(f"{operation}: {count}" for operation, count in sorted(counts.items(), key=lambda pair: -pair[1]))
+    counted=[f"{operation_label(operation)}: {count}" for operation, count in sorted(counts.items(), key=lambda pair: -pair[1])]
     chunks=chunked(transactions, TRANSACTIONS_PER_PAGE)
     figures=list()
     for number, chunk in enumerate(chunks, start=1):
-        fig, canvas=new_page(page_title('Historia transakcji', number, len(chunks)))
-        subtitle(canvas, f"Operacji: {len(transactions)}   ·   {summary_line}"[:150])
+        fig, canvas=new_page(page_title(tr('Transaction history', 'Historia transakcji'), number, len(chunks)))
+        subtitle(canvas, fit_items(tr(f"Operations: {len(transactions)}", f"Operacji: {len(transactions)}"), counted))
         rows=[[
-            f"{row['date']:%Y-%m-%d}", row['source'][:14], row['instrument'][:16], row['operation'],
-            DASH if row['units'] is None else fmt_number(row['units'], 4).rstrip('0').rstrip(','),
+            f"{row['date']:%Y-%m-%d}", row['source'][:14], row['instrument'][:16], operation_label(row['operation']),
+            DASH if row['units'] is None else fmt_number(row['units'], 4).rstrip('0').rstrip(decimal_mark()),
             opt_number(row['price']), opt_number(row['amount']), row['currency'], row['note'][:22],
         ] for row in chunk]
-        bottom=draw_table(canvas, 0.905, ['Data', 'Źródło', 'Instrument', 'Operacja', 'Jednostki', 'Cena', 'Kwota', 'Wal.', 'Uwagi'],
+        bottom=draw_table(canvas, 0.905, [tr('Date', 'Data'), tr('Source', 'Źródło'), 'Instrument', tr('Operation', 'Operacja'), tr('Units', 'Jednostki'), tr('Price', 'Cena'),
+                           tr('Amount', 'Kwota'), tr('Cur.', 'Wal.'), tr('Notes', 'Uwagi')],
                           rows, [0.11, 0.12, 0.14, 0.13, 0.09, 0.09, 0.10, 0.05, 0.17],
                           ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'left', 'left'], row_height=0.0198, font_size=6.6)
         if number==len(chunks):
-            notes_block(canvas, bottom-0.012, ['Kwoty w walucie zapisu transakcji. Kwota zakupu zawiera prowizję. Obligacje: wartość nominalna 100 PLN za sztukę.'])
+            notes_block(canvas, bottom-0.012, [tr('Amounts in the currency the transaction was recorded in. The purchase amount includes the fee. Bonds: face value 100 PLN per unit.',
+                                                  'Kwoty w walucie zapisu transakcji. Kwota zakupu zawiera prowizję. Obligacje: wartość nominalna 100 PLN za sztukę.')])
         figures.append(fig)
     return figures
 
@@ -1883,7 +2039,7 @@ def months_to_goal(value: float, goal: float, monthly: float, annual_pct: float)
 
 def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=None, force_refresh: bool=False) -> plt.Figure:
     goal_currency=goal_currency.upper()
-    fig, canvas=new_page(f"Licznik: droga do {fmt_number(goal, 0)} {goal_currency}")
+    fig, canvas=new_page(tr(f"Goal tracker: the road to {fmt_number(goal, 0)} {goal_currency}", f"Licznik: droga do {fmt_number(goal, 0)} {goal_currency}"))
     value, invested, rate=goal_series(summary, goal_currency, cache_dir, force_refresh)
     current=float(value.iloc[-1])
     progress=max(current, 0.0)/goal*100.0
@@ -1896,40 +2052,46 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
     monthly=(float(invested.iloc[-1])-baseline)/(window/30.4375)
     monthly=max(monthly, 0.0)
 
-    subtitle(canvas, f"Wartość portfela przeliczona na {goal_currency} (każdy dzień po własnym kursie); stan na {summary['end']:%Y-%m-%d}.")
+    subtitle(canvas, tr(f"Portfolio value converted to {goal_currency} (each day at its own rate); as of {summary['end']:%Y-%m-%d}.",
+                        f"Wartość portfela przeliczona na {goal_currency} (każdy dzień po własnym kursie); stan na {summary['end']:%Y-%m-%d}."))
 
     # Licznik: duża liczba i pasek postępu.
     canvas.text(MARGIN, 0.875, fmt_money(current, goal_currency, 0), fontsize=22, fontweight='bold', color=ACCENT, va='center')
-    canvas.text(1-MARGIN, 0.875, f"cel: {fmt_money(goal, goal_currency, 0)}", fontsize=11, color=MUTED, va='center', ha='right')
+    canvas.text(1-MARGIN, 0.875, tr(f"goal: {fmt_money(goal, goal_currency, 0)}", f"cel: {fmt_money(goal, goal_currency, 0)}"), fontsize=11, color=MUTED, va='center', ha='right')
     bar_y, bar_height=0.82, 0.026
     canvas.add_patch(Rectangle((MARGIN, bar_y), CONTENT_WIDTH, bar_height, facecolor=CARD, edgecolor=GRID, lw=0.8))
     canvas.add_patch(Rectangle((MARGIN, bar_y), CONTENT_WIDTH*min(progress/100.0, 1.0), bar_height, facecolor=COLOR_GOOD, lw=0))
     for tenth in range(1, 10):
         x=MARGIN+CONTENT_WIDTH*tenth/10.0
         canvas.plot([x, x], [bar_y, bar_y+bar_height], color='white', lw=0.8)
-    canvas.text(MARGIN, bar_y-0.012, f"{fmt_pct(progress, 2)} celu", fontsize=8.5, fontweight='bold', color=INK, va='top')
-    canvas.text(1-MARGIN, bar_y-0.012, f"brakuje {fmt_money(remaining, goal_currency, 0)}", fontsize=8.5, color=MUTED, va='top', ha='right')
+    canvas.text(MARGIN, bar_y-0.012, tr(f"{fmt_pct(progress, 2)} of the goal", f"{fmt_pct(progress, 2)} celu"), fontsize=8.5, fontweight='bold', color=INK, va='top')
+    canvas.text(1-MARGIN, bar_y-0.012, tr(f"{fmt_money(remaining, goal_currency, 0)} to go", f"brakuje {fmt_money(remaining, goal_currency, 0)}"), fontsize=8.5, color=MUTED, va='top', ha='right')
 
     cards=[
-        ('Wartość bieżąca', fmt_money(current, goal_currency, 0), f"koszt nabycia: {fmt_money(float(invested.iloc[-1]), goal_currency, 0)}", INK),
-        ('Do celu', fmt_money(remaining, goal_currency, 0), f"{fmt_pct(100.0-min(progress, 100.0), 1)} drogi przed Tobą", INK),
-        ('Średnia wpłata / mies.', fmt_money(monthly, goal_currency, 0), f"netto, ostatnie {window} dni", INK),
-        ('Kurs do przeliczenia', fmt_number(float(rate.iloc[-1]), 4), f"{summary['currency']} → {goal_currency}, dziś", INK),
+        (tr('Current value', 'Wartość bieżąca'), fmt_money(current, goal_currency, 0),
+         tr(f"cost basis: {fmt_money(float(invested.iloc[-1]), goal_currency, 0)}", f"koszt nabycia: {fmt_money(float(invested.iloc[-1]), goal_currency, 0)}"), INK),
+        (tr('To go', 'Do celu'), fmt_money(remaining, goal_currency, 0),
+         tr(f"{fmt_pct(100.0-min(progress, 100.0), 1)} of the way ahead", f"{fmt_pct(100.0-min(progress, 100.0), 1)} drogi przed Tobą"), INK),
+        (tr('Average deposit / month', 'Średnia wpłata / mies.'), fmt_money(monthly, goal_currency, 0),
+         tr(f"net, last {window} days", f"netto, ostatnie {window} dni"), INK),
+        (tr('Conversion rate', 'Kurs do przeliczenia'), fmt_number(float(rate.iloc[-1]), 4),
+         tr(f"{summary['currency']} → {goal_currency}, today", f"{summary['currency']} → {goal_currency}, dziś"), INK),
     ]
     draw_cards(canvas, 0.765, cards)
 
     # Scenariusze: stałe zwroty roczne i (jeśli jest) historyczny IRR z pełnego roku.
-    scenarios=[(f"Zwrot {fmt_pct(rate_pct, 0)} rocznie", rate_pct) for rate_pct in GOAL_SCENARIO_RETURNS]
+    scenarios=[(tr(f"Return {fmt_pct(rate_pct, 0)} per year", f"Zwrot {fmt_pct(rate_pct, 0)} rocznie"), rate_pct) for rate_pct in GOAL_SCENARIO_RETURNS]
     if summary['irr_annual'] is not None:
-        scenarios.append((f"Historyczny IRR ({fmt_pct(summary['irr_annual'], 1)} rocznie)", float(summary['irr_annual'])))
+        scenarios.append((tr(f"Historical IRR ({fmt_pct(summary['irr_annual'], 1)} per year)", f"Historyczny IRR ({fmt_pct(summary['irr_annual'], 1)} rocznie)"),
+                          float(summary['irr_annual'])))
     results=[(label, annual, months_to_goal(current, goal, monthly, annual)) for label, annual in scenarios]
 
     reached=[months for _, _, months in results if months]
     horizon=min(max(reached) if reached else 120, GOAL_CHART_MAX_MONTHS)
     horizon=max(horizon, 12)
     ax=add_axes(fig, 0.11, 0.37, 0.83, 0.27)
-    style_axes(ax, f"Wartość portfela i prognoza ({goal_currency})")
-    ax.plot(value.index, value, color=CATEGORICAL_COLORS[0], lw=1.6, label='Historia')
+    style_axes(ax, tr(f"Portfolio value and projection ({goal_currency})", f"Wartość portfela i prognoza ({goal_currency})"))
+    ax.plot(value.index, value, color=CATEGORICAL_COLORS[0], lw=1.6, label=tr('History', 'Historia'))
     future=pd.date_range(value.index[-1], periods=horizon+1, freq=pd.DateOffset(months=1))
     for number, (label, annual, months) in enumerate(results):
         ax.plot(future, goal_path(current, monthly, annual, horizon), color=CATEGORICAL_COLORS[(number+1)%len(CATEGORICAL_COLORS)], lw=1.2, ls='--', label=label)
@@ -1940,53 +2102,71 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=7, frameon=False)
 
-    heading(canvas, 0.30, 'Kiedy cel?')
+    heading(canvas, 0.30, tr('When will the goal be reached?', 'Kiedy cel?'))
     rows=[]
     today=value.index[-1]
     for label, annual, months in results:
         if months is None:
-            rows.append([label, fmt_money(monthly, goal_currency, 0), DASH, 'poza horyzontem 80 lat'])
+            rows.append([label, fmt_money(monthly, goal_currency, 0), DASH, tr('beyond 80 years', 'poza horyzontem 80 lat')])
         elif months==0:
-            rows.append([label, fmt_money(monthly, goal_currency, 0), '0', 'cel osiągnięty'])
+            rows.append([label, fmt_money(monthly, goal_currency, 0), '0', tr('goal reached', 'cel osiągnięty')])
         else:
             years, rest=divmod(months, 12)
-            rows.append([label, fmt_money(monthly, goal_currency, 0), f"{years} l. {rest} mies.", f"{(today+pd.DateOffset(months=months)):%Y-%m}"])
-    draw_table(canvas, 0.285, ['Scenariusz', 'Wpłata / mies.', 'Czas do celu', 'Szacowana data'], rows,
+            rows.append([label, fmt_money(monthly, goal_currency, 0), tr(f"{years} y {rest} mo", f"{years} l. {rest} mies."), f"{(today+pd.DateOffset(months=months)):%Y-%m}"])
+    draw_table(canvas, 0.285, [tr('Scenario', 'Scenariusz'), tr('Deposit / month', 'Wpłata / mies.'), tr('Time to goal', 'Czas do celu'), tr('Estimated date', 'Szacowana data')], rows,
                [0.40, 0.20, 0.20, 0.20], ['left', 'right', 'right', 'right'])
 
     notes_block(canvas, 0.16, [
-        '• Prognoza zakłada stałą miesięczną wpłatę (średnia netto z ostatniego roku) i stały zwrot roczny - to ilustracja, nie obietnica.',
-        f"• Kurs {summary['currency']}/{goal_currency} w prognozie jest stały (dzisiejszy); w historii liczy się kurs z danego dnia.",
-        '• Wpłata netto = zmiana kosztu nabycia posiadanych aktywów, tak jak w symulacji benchmarku.',
+        tr('• The projection assumes a constant monthly deposit (net average of the last year) and a constant annual return - it is an illustration, not a promise.',
+           '• Prognoza zakłada stałą miesięczną wpłatę (średnia netto z ostatniego roku) i stały zwrot roczny - to ilustracja, nie obietnica.'),
+        tr(f"• The {summary['currency']}/{goal_currency} rate in the projection is fixed (today's); the history uses each day's own rate.",
+           f"• Kurs {summary['currency']}/{goal_currency} w prognozie jest stały (dzisiejszy); w historii liczy się kurs z danego dnia."),
+        tr('• Net deposit = change in the cost basis of held assets, as in the benchmark simulation.',
+           '• Wpłata netto = zmiana kosztu nabycia posiadanych aktywów, tak jak w symulacji benchmarku.'),
     ], size=7.2, step=0.016)
     return fig
 
 
 def page_methodology(risk_free: float) -> plt.Figure:
-    fig, canvas=new_page('Metodologia i słownik')
+    fig, canvas=new_page(tr('Methodology and glossary', 'Metodologia i słownik'))
     sections=[
-        ('Zwroty', [
-            'TWR (zwrot ważony czasem): łańcuch dziennych zwrotów z pominięciem wpłat i wypłat. Mówi, jak radziły sobie inwestycje.',
-            'IRR (zwrot ważony kwotą): uwzględnia, kiedy i ile pieniędzy było zainwestowane. Mówi, jak radził sobie inwestor.',
-            'CAGR: łączny TWR przeliczony na stopę roczną; pokazywany dopiero od roku historii.',
-            'Zysk / kapitał: zysk łączny podzielony przez największy kapitał, jaki był jednocześnie zaangażowany w pozycję.',
+        (tr('Returns', 'Zwroty'), [
+            tr('TWR (time-weighted return): chains daily returns, ignoring deposits and withdrawals. It shows how the investments performed.',
+               'TWR (zwrot ważony czasem): łańcuch dziennych zwrotów z pominięciem wpłat i wypłat. Mówi, jak radziły sobie inwestycje.'),
+            tr('IRR (money-weighted return): takes into account when and how much money was invested. It tells how the investor performed.',
+               'IRR (zwrot ważony kwotą): uwzględnia, kiedy i ile pieniędzy było zainwestowane. Mówi, jak radził sobie inwestor.'),
+            tr('CAGR: total TWR converted to an annual rate; shown only from one year of history.',
+               'CAGR: łączny TWR przeliczony na stopę roczną; pokazywany dopiero od roku historii.'),
+            tr('Profit / capital: total profit divided by the largest capital that was tied up in the position at one time.',
+               'Zysk / kapitał: zysk łączny podzielony przez największy kapitał, jaki był jednocześnie zaangażowany w pozycję.'),
         ]),
-        ('Ryzyko', [
-            f'Miary dzienne liczone na dniach roboczych, w skali roku mnożone przez pierwiastek z {TRADING_DAYS}.',
-            f'Sharpe i Sortino: nadwyżka ponad stopę wolną od ryzyka ({fmt_pct(risk_free)} rocznie) na jednostkę zmienności.',
-            f'Przy mniej niż {MIN_RISK_OBSERVATIONS} obserwacjach miary dzienne nie są pokazywane.',
-            'Obligacje detaliczne nie mają ceny rynkowej - naliczają się równomiernie, więc zaniżają zmienność i zawyżają Sharpe.',
-            'Przy historii krótszej niż kilka lat wszystkie miary ryzyka są mało wiarygodne.',
+        (tr('Risk', 'Ryzyko'), [
+            tr(f'Daily measures are computed on business days and annualized by multiplying by the square root of {TRADING_DAYS}.',
+               f'Miary dzienne liczone na dniach roboczych, w skali roku mnożone przez pierwiastek z {TRADING_DAYS}.'),
+            tr(f'Sharpe and Sortino: excess return over the risk-free rate ({fmt_pct(risk_free)} per year) per unit of volatility.',
+               f'Sharpe i Sortino: nadwyżka ponad stopę wolną od ryzyka ({fmt_pct(risk_free)} rocznie) na jednostkę zmienności.'),
+            tr(f'With fewer than {MIN_RISK_OBSERVATIONS} observations the daily measures are not shown.',
+               f'Przy mniej niż {MIN_RISK_OBSERVATIONS} obserwacjach miary dzienne nie są pokazywane.'),
+            tr('Retail bonds have no market price - they accrue evenly, so they understate volatility and overstate Sharpe.',
+               'Obligacje detaliczne nie mają ceny rynkowej - naliczają się równomiernie, więc zaniżają zmienność i zawyżają Sharpe.'),
+            tr('With a history shorter than a few years, all risk measures are not very reliable.',
+               'Przy historii krótszej niż kilka lat wszystkie miary ryzyka są mało wiarygodne.'),
         ]),
         ('Benchmark', [
-            'Symulacja tych samych przepływów pieniężnych zainwestowanych w benchmark, z reinwestycją dywidend.',
-            'Beta, alfa, korelacja i tracking error liczone na zwrotach tygodniowych.',
+            tr('A simulation of the same cash flows invested in the benchmark, with dividends reinvested.',
+               'Symulacja tych samych przepływów pieniężnych zainwestowanych w benchmark, z reinwestycją dywidend.'),
+            tr('Beta, alpha, correlation and tracking error are computed on weekly returns.',
+               'Beta, alfa, korelacja i tracking error liczone na zwrotach tygodniowych.'),
         ]),
-        ('Ograniczenia', [
-            'Częściowa sprzedaż rozliczana średnim kosztem nabycia. Raport nie jest dokumentem podatkowym.',
-            'Surowce: koszt to kwota zapłacona sprzedawcy, wycena po cenie rynkowej - marża jest stratą w dniu zakupu.',
-            'Notowania pochodzą z yfinance i mogą zawierać błędy lub braki.',
-            'Wyniki historyczne nie gwarantują przyszłych.',
+        (tr('Limitations', 'Ograniczenia'), [
+            tr('Partial sales are settled at the average cost basis. The report is not a tax document.',
+               'Częściowa sprzedaż rozliczana średnim kosztem nabycia. Raport nie jest dokumentem podatkowym.'),
+            tr('Commodities: cost is the amount paid to the dealer, valuation is at the market price - the margin is a loss on the purchase day.',
+               'Surowce: koszt to kwota zapłacona sprzedawcy, wycena po cenie rynkowej - marża jest stratą w dniu zakupu.'),
+            tr('Prices come from yfinance and may contain errors or gaps.',
+               'Notowania pochodzą z yfinance i mogą zawierać błędy lub braki.'),
+            tr('Past performance does not guarantee future results.',
+               'Wyniki historyczne nie gwarantują przyszłych.'),
         ]),
     ]
     y=0.91
@@ -2033,9 +2213,9 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
     return figures
 
 
-def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', benchmark=None, benchmark_name: str='Benchmark', title: str='Raport portfela inwestycyjnego',
+def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', benchmark=None, benchmark_name: str='Benchmark', title: str=None,
                  detail: str=DETAIL_SIMPLE, risk_free: float=0.0, price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
-                 goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY) -> str:
+                 goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, language: str=DEFAULT_LANGUAGE) -> str:
     """Buduje raport PDF dla skonstruowanego Portfolio i zapisuje go w output_path (zwraca ścieżkę).
 
     benchmark: opcjonalny Benchmark z Portfolio.simulate_benchmark(...) - jest nakładany na wykresy
@@ -2046,7 +2226,22 @@ def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', 
     (% rocznie) dla Sharpe/Sortino; price_charts=False pomija strony z notowaniami (jedyne, które
     pobierają dodatkowe dane z yfinance); cache_dir/force_refresh działają dla tych notowań tak
     jak w Portfolio. goal/goal_currency: cel dla licznika (domyślnie 1 000 000 USD); goal=None
-    pomija stronę z licznikiem."""
+    pomija stronę z licznikiem.
+
+    title: tytuł raportu; domyślnie zależy od języka ("Investment portfolio report" / "Raport portfela
+    inwestycyjnego"). language: 'en' (domyślnie) albo 'pl' - język tekstów w PDF-ie, format liczb
+    i nazwy miesięcy; ValueError dla innej wartości."""
+    with using_language(language):
+        return _build_report(portfolio, output_path, benchmark, benchmark_name, title, detail, risk_free, price_charts,
+                             cache_dir, force_refresh, goal, goal_currency)
+
+
+def _build_report(portfolio: Portfolio, output_path: str, benchmark, benchmark_name: str, title: str, detail: str, risk_free: float,
+                  price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> str:
+    """Właściwa budowa raportu. Woła ją build_report wewnątrz using_language: teksty osi liczą się
+    dopiero przy zapisie strony, więc cały zapis musi się odbyć w tym samym kontekście języka."""
+    if title is None:
+        title=tr('Investment portfolio report', 'Raport portfela inwestycyjnego')
     if detail not in DETAIL_LEVELS:
         raise ValueError(f"Nieznany poziom szczegółowości {detail!r} (dozwolone: {', '.join(DETAIL_LEVELS)}).")
     summary=compute_summary(portfolio, benchmark)
@@ -2068,8 +2263,8 @@ def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', 
 
     generated=datetime.now().strftime('%Y-%m-%d %H:%M')
     for number, fig in enumerate(figures, start=1):
-        fig._canvas.text(MARGIN, 0.018, f"Wygenerowano {generated} · Portfolio_calculator_library", fontsize=6.5, color=MUTED, va='center')
-        fig._canvas.text(1-MARGIN, 0.018, f"Strona {number} / {len(figures)}", fontsize=6.5, color=MUTED, va='center', ha='right')
+        fig._canvas.text(MARGIN, 0.018, tr(f"Generated {generated} · Portfolio_calculator_library", f"Wygenerowano {generated} · Portfolio_calculator_library"), fontsize=6.5, color=MUTED, va='center')
+        fig._canvas.text(1-MARGIN, 0.018, tr(f"Page {number} / {len(figures)}", f"Strona {number} / {len(figures)}"), fontsize=6.5, color=MUTED, va='center', ha='right')
 
     with PdfPages(output_path) as pdf:
         pdf.infodict().update(Title=title, Creator='Portfolio_calculator_library')
@@ -2097,7 +2292,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument('--force-refresh', action='store_true', help='ignoruj cache i pobierz dane od nowa')
     parser.add_argument('--benchmark', help='symbol benchmarku, np. SPY - te same wpłaty zainwestowane w ten instrument')
     parser.add_argument('--benchmark-type', default='stock', choices=sorted(Portfolio.BENCHMARK_ASSET_TYPES), help='typ benchmarku (domyślnie stock)')
-    parser.add_argument('--title', default='Raport portfela inwestycyjnego')
+    parser.add_argument('--title', help='tytuł raportu (domyślnie zależy od języka)')
+    parser.add_argument('--language', default=DEFAULT_LANGUAGE, choices=LANGUAGES, help='język raportu: en (domyślnie) albo pl')
     parser.add_argument('--detail', default=DETAIL_SIMPLE, choices=DETAIL_LEVELS, help='wersja raportu: simple (domyślnie) albo advanced (rozszerzona)')
     parser.add_argument('--risk-free', type=float, default=0.0, help='stopa wolna od ryzyka w %% rocznie dla Sharpe/Sortino (tylko advanced)')
     parser.add_argument('--no-price-charts', action='store_true', help='pomiń strony z notowaniami (tylko advanced)')
@@ -2148,7 +2344,7 @@ def main(argv=None) -> int:
     path=build_report(portfolio, args.output, benchmark=benchmark, benchmark_name=args.benchmark or 'Benchmark', title=args.title,
                       detail=args.detail, risk_free=args.risk_free, price_charts=not args.no_price_charts,
                       cache_dir=args.cache_dir, force_refresh=args.force_refresh,
-                      goal=args.goal, goal_currency=args.goal_currency)
+                      goal=args.goal, goal_currency=args.goal_currency, language=args.language)
     print(f"Zapisano raport: {Path(path).resolve()}")
     return 0
 
