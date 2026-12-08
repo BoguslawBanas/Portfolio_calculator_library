@@ -11,8 +11,9 @@ The report (A4) comes in two versions: simple (detail='simple', the default) and
   5. Income and costs  - net contributions, dividends, realized vs unrealized profit, TER and explanations.
 
 The advanced version adds after them: results by period and month by month, risk and drawdown
-analysis, a comparison with the benchmark (when given), a comparison of sources and a page for each
-of them, stock/ETF prices with transactions, income details, the transaction history and the
+analysis, a comparison with the benchmark (when given), a comparison of parts (named groups of
+directories, see --source below) and a page for each of them, stock/ETF prices with transactions,
+income details, the transaction history and the
 methodology (the price pages download data from yfinance).
 
 The report language is chosen with the language argument: 'en' (the default) or 'pl'; on the command
@@ -123,7 +124,7 @@ MONTHS_PER_PAGE=36
 TRANSACTIONS_PER_PAGE=40
 # Maximum number of characters in a one-line subtitle (page width at a 7.8 pt font).
 SUBTITLE_MAX_CHARS=125
-SOURCES_PER_TABLE=14
+PARTS_PER_TABLE=14
 PRICE_CHARTS_PER_PAGE=6
 # Below this many days of history, risk measures get a warning on the page where they are shown.
 SHORT_HISTORY_DAYS=365
@@ -289,9 +290,9 @@ def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
                     drawdown=drawdown, dividends=dividends, realized=profit-unrealized_plus_dividends,
                     unrealized_with_dividends=unrealized_plus_dividends),
         monthly_return=monthly_return,
-        asset_type_values=_value_by_asset_type(portfolio),
+        asset_type_values=_value_by_asset_type(portfolio.sources_by_directory.values()),
         positions=build_positions(portfolio),
-        commodity_buy_days=_commodity_buy_days(portfolio),
+        commodity_buy_days=_commodity_buy_days(data.index, portfolio.sources_by_directory.values()),
         benchmark=None,
     )
     summary['yearly']=build_yearly_table(data.index, summary['series'], None)
@@ -307,10 +308,11 @@ def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
     return summary
 
 
-def _value_by_asset_type(portfolio: Portfolio) -> dict:
-    """Current value summed by asset type (by the source's class, not by the directory name)."""
+def _value_by_asset_type(sources) -> dict:
+    """Current value of the given sources summed by asset type (by the source's class, not by the
+    directory name)."""
     totals=dict()
-    for source in portfolio.sources_by_directory.values():
+    for source in sources:
         label=_asset_label(source)
         totals[label]=totals.get(label, 0.0)+float(source.total_current_value)
     return totals
@@ -329,11 +331,11 @@ def buy_day_result(source, money_invested: pd.Series, profit: pd.Series):
     return float(profit.diff().loc[days].sum()), float(money_invested.diff().loc[days].sum())
 
 
-def _commodity_buy_days(portfolio: Portfolio):
-    """Sum of buy_day_result over all commodity sources, or None when there are none."""
-    index=portfolio.data.index
+def _commodity_buy_days(index: pd.Index, sources):
+    """Sum of buy_day_result over the commodity sources among `sources` (their series aligned to
+    index), or None when there are none."""
     results=list()
-    for source in portfolio.sources_by_directory.values():
+    for source in sources:
         if isinstance(source, Commodity):
             results.append(buy_day_result(source,
                                           _reindexed(source.data[Portfolio.MONEY_INVESTED_COLUMN], index),
@@ -1238,8 +1240,8 @@ def compare_with_benchmark(twr: pd.Series, benchmark_twr: pd.Series) -> dict:
     return result
 
 
-class _SourceIrr(IrrMixin):
-    """Computes the IRR of a single source with the same method as Portfolio."""
+class _PartIrr(IrrMixin):
+    """Computes the IRR of a single part (the sum of its sources) with the same method as Portfolio."""
     MONEY_INVESTED_COLUMN=Portfolio.MONEY_INVESTED_COLUMN
     PROFIT_COLUMN=Portfolio.PROFIT_COLUMN
     IRR_COLUMN=Portfolio.IRR_COLUMN
@@ -1251,24 +1253,27 @@ class _SourceIrr(IrrMixin):
         self.data=data
 
 
-def _source_names(directories: list) -> dict:
-    short={directory: Path(directory).name or str(directory) for directory in directories}
-    if len(set(short.values()))<len(short):
-        return {directory: str(directory) for directory in directories}
-    return short
+def _amount(percentages: dict, key, total) -> float:
+    """The absolute amount behind a distribution_by_* percentage: key's share of the total."""
+    return float(percentages.get(key, 0.0))/100.0*float(total)
 
 
-def build_source_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
-    """One dictionary per source (directory), with series aligned to the portfolio's date axis.
-    Sorted by current value, descending."""
+def build_part_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
+    """One dictionary per part (a named group of directories - the first-level key of Portfolio's
+    `sources`), with series aligned to the portfolio's date axis. A part's series are the sums over its
+    directories, so its TWR, IRR and risk are those of the part as a whole. Sorted by current value,
+    descending."""
     index=portfolio.data.index
-    names=_source_names(list(portfolio.sources_by_directory))
     result=list()
-    for directory, source in portfolio.sources_by_directory.items():
+    for part, directories in portfolio.directories_by_part.items():
+        sources=[portfolio.sources_by_directory[directory] for directory in directories]
+
         def money(column: str) -> pd.Series:
-            if column not in source.data.columns:
-                return pd.Series(Decimal('0'), index=index, dtype=object)
-            return source.data[column].reindex(index).ffill().fillna(Decimal('0'))
+            total=pd.Series(Decimal('0'), index=index, dtype=object)
+            for source in sources:
+                if column in source.data.columns:
+                    total=total+source.data[column].reindex(index).ffill().fillna(Decimal('0'))
+            return total
 
         money_invested=money(Portfolio.MONEY_INVESTED_COLUMN)
         profit=money(Portfolio.PROFIT_COLUMN)
@@ -1278,7 +1283,7 @@ def build_source_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
         active=np.flatnonzero(((invested!=0) | (profit.astype(float)!=0)).to_numpy())
         first=max(int(active[0])-1, 0) if len(active) else 0
 
-        irr=_SourceIrr(pd.DataFrame({Portfolio.MONEY_INVESTED_COLUMN: money_invested.iloc[first:], Portfolio.PROFIT_COLUMN: profit.iloc[first:]}))
+        irr=_PartIrr(pd.DataFrame({Portfolio.MONEY_INVESTED_COLUMN: money_invested.iloc[first:], Portfolio.PROFIT_COLUMN: profit.iloc[first:]}))
         irr.calculate_irr()
 
         series=dict(
@@ -1286,47 +1291,50 @@ def build_source_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
             dividends=money(Portfolio.DIVIDEND_COLUMN).astype(float),
             realized=profit.astype(float)-money(Portfolio.PROFIT_WITHOUT_REALIZED_COLUMN).astype(float),
         )
-        capital=float(source.total_capital_invested)
-        revenue=float(source.total_revenue)
+        capital=sum(float(source.total_capital_invested) for source in sources)
+        revenue=sum(float(source.total_revenue) for source in sources)
 
-        instruments=list()
-        for key in source.distribution_by_ticker:
-            def amount(percentages: dict, total) -> float:
-                return float(percentages.get(key, 0.0))/100.0*float(total)
-            key_value=amount(source.distribution_by_ticker_current_value, source.total_current_value)
-            key_revenue=amount(source.distribution_by_ticker_revenue, source.total_revenue)
-            key_capital=amount(source.distribution_by_ticker_capital_invested, source.total_capital_invested)
-            instruments.append(dict(
-                key=key, value=key_value, revenue=key_revenue, capital=key_capital,
-                invested=amount(source.distribution_by_ticker_currently_invested, source.total_money_currently_invested),
-                return_on_capital=key_revenue/key_capital*100.0 if key_capital>0 else None,
-            ))
+        # One row per instrument: an instrument held in several directories of the part is summed.
+        rows=dict()
+        for source in sources:
+            label=_asset_label(source)
+            for key in source.distribution_by_ticker:
+                row=rows.setdefault(key, dict(key=key, type=label, value=0.0, revenue=0.0, capital=0.0, invested=0.0))
+                row['value']+=_amount(source.distribution_by_ticker_current_value, key, source.total_current_value)
+                row['revenue']+=_amount(source.distribution_by_ticker_revenue, key, source.total_revenue)
+                row['capital']+=_amount(source.distribution_by_ticker_capital_invested, key, source.total_capital_invested)
+                row['invested']+=_amount(source.distribution_by_ticker_currently_invested, key, source.total_money_currently_invested)
+        instruments=list(rows.values())
+        for row in instruments:
+            row['return_on_capital']=row['revenue']/row['capital']*100.0 if row['capital']>0 else None
         instruments.sort(key=lambda row: (row['value']<=0, -row['value'] if row['value']>0 else -row['revenue']))
 
+        value_by_type=_value_by_asset_type(sources)
         result.append(dict(
-            name=names[directory], directory=directory, source=source, type=_asset_label(source),
+            name=str(part), directories=list(directories),
+            types=sorted(value_by_type, key=lambda label: -value_by_type[label]),
             series={key: item.iloc[first:] for key, item in series.items()},
             full_series=series,
             start=index[min(first+1, len(index)-1)],
-            current_value=float(source.total_current_value),
-            invested=float(source.total_money_currently_invested),
+            current_value=sum(float(source.total_current_value) for source in sources),
+            invested=sum(float(source.total_money_currently_invested) for source in sources),
             capital=capital, revenue=revenue,
             return_on_capital=revenue/capital*100.0 if capital else None,
             twr=float(twr.iloc[-1]),
             irr=float(irr.data[Portfolio.IRR_COLUMN].iloc[-1]),
             risk=compute_risk(twr.iloc[first:], risk_free),
             instruments=instruments,
-            buy_days=buy_day_result(source, invested, series['profit']),
+            buy_days=_commodity_buy_days(index, sources),
         ))
     result.sort(key=lambda item: item['current_value'], reverse=True)
     return result
 
 
-def source_correlations(sources: list) -> pd.DataFrame:
-    """Correlation of weekly returns between sources - only weeks in which both held something;
+def part_correlations(parts: list) -> pd.DataFrame:
+    """Correlation of weekly returns between parts - only weeks in which both held something;
     NaN when there are too few common weeks."""
     columns=dict()
-    for item in sources:
+    for item in parts:
         returns=weekly_returns(item['full_series']['twr'])
         held=(item['full_series']['value']>0).resample('W-FRI').max().astype(bool)
         # The previous week must also hold a position - otherwise it is the entry week, not a full return.
@@ -1356,15 +1364,15 @@ def operation_label(code: str) -> str:
 
 def collect_transactions(portfolio: Portfolio) -> list:
     """All recorded operations from all sources, chronologically. Amounts in the recording
-    currency (not converted to the report currency). operation is a code from OPERATION_LABELS, and
-    note is composed in the active report language."""
-    names=_source_names(list(portfolio.sources_by_directory))
+    currency (not converted to the report currency). operation is a code from OPERATION_LABELS,
+    note is composed in the active report language, and part is the name of the part the operation's
+    directory belongs to."""
     rows=list()
 
     def add(date, directory, instrument, operation, units=None, price=None, amount=None, currency='', note=''):
         def clean(value):
             return None if value is None or pd.isna(value) else float(value)
-        rows.append(dict(date=pd.Timestamp(date), source=names[directory], instrument=str(instrument), operation=operation,
+        rows.append(dict(date=pd.Timestamp(date), part=str(portfolio.part_by_directory[directory]), instrument=str(instrument), operation=operation,
                          units=clean(units), price=clean(price), amount=clean(amount), currency=str(currency).upper(), note=note))
 
     for directory, source in portfolio.sources_by_directory.items():
@@ -1505,11 +1513,10 @@ def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
     number_axis(ax, '%', 1)
 
     ax=add_axes(fig, 0.11, 0.09, 0.83, 0.27)
-    style_axes(ax, tr(f'Contribution of sources to cumulative profit ({currency})', f'Wkład źródeł w skumulowany zysk ({currency})'))
-    names=_source_names(list(summary['source_profit']))
-    for number, (directory, profit) in enumerate(summary['source_profit'].items()):
+    style_axes(ax, tr(f'Contribution of parts to cumulative profit ({currency})', f'Wkład części w skumulowany zysk ({currency})'))
+    for number, (name, profit) in enumerate(summary['part_profit'].items()):
         ax.plot(profit.index, profit, lw=1.3, color=CATEGORICAL_COLORS[number%len(CATEGORICAL_COLORS)],
-                ls='-' if number<len(CATEGORICAL_COLORS) else '--', label=names[directory])
+                ls='-' if number<len(CATEGORICAL_COLORS) else '--', label=name)
     ax.axhline(0, color=GRID, lw=1)
     date_axis(ax)
     number_axis(ax)
@@ -1711,24 +1718,24 @@ def page_benchmark(summary: dict, risk: dict, benchmark_name: str, risk_free: fl
 
 
 # --------------------------------------------------------------------------------------------
-# Advanced version: pages: sources
+# Advanced version: pages: parts
 # --------------------------------------------------------------------------------------------
 
-def pages_sources_overview(summary: dict, sources: list) -> list:
+def pages_parts_overview(summary: dict, parts: list) -> list:
     currency=summary['currency']
     total=summary['current_value']
-    chunks=chunked(sources, SOURCES_PER_TABLE)
+    chunks=chunked(parts, PARTS_PER_TABLE)
     figures=list()
     for number, chunk in enumerate(chunks, start=1):
-        fig, canvas=new_page(page_title(tr('Source comparison', 'Porównanie źródeł'), number, len(chunks)))
-        subtitle(canvas, tr('Source = directory with transactions. TWR and IRR are computed from the first operation in each source (different periods!).',
-                            'Źródło = katalog z transakcjami. TWR i IRR liczone od pierwszej operacji w danym źródle (różne okresy!).'))
+        fig, canvas=new_page(page_title(tr('Part comparison', 'Porównanie części'), number, len(chunks)))
+        subtitle(canvas, tr('Part = a named group of directories. TWR and IRR are computed from the first operation in each part (different periods!).',
+                            'Część = nazwana grupa katalogów. TWR i IRR liczone od pierwszej operacji w danej części (różne okresy!).'))
         values=[[
             item['name'][:18], f"{item['start']:%Y-%m-%d}", fmt_number(item['current_value']),
             fmt_pct(item['current_value']/total*100.0, 1) if total else DASH, fmt_number(item['invested']),
             money_cell(item['revenue']), pct_cell(item['return_on_capital'], 1),
         ] for item in chunk]
-        bottom=draw_table(canvas, 0.905, [tr('Source', 'Źródło'), tr('From', 'Od'), tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share', 'Udział'),
+        bottom=draw_table(canvas, 0.905, [tr('Part', 'Część'), tr('From', 'Od'), tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share', 'Udział'),
                                           tr('Cost', 'Koszt'), tr('Profit', 'Zysk'), tr('Profit / capital', 'Zysk / kapitał')],
                           values, [0.20, 0.13, 0.17, 0.09, 0.15, 0.13, 0.13], ['left', 'left']+['right']*5, font_size=7.5)
         risks=[[
@@ -1736,23 +1743,23 @@ def pages_sources_overview(summary: dict, sources: list) -> list:
             opt_pct(item['risk']['volatility'], 2, False), opt_number(item['risk']['sharpe']),
             opt_pct(item['risk']['max_drawdown'], 2, False),
         ] for item in chunk]
-        bottom=draw_table(canvas, bottom-0.025, [tr('Source', 'Źródło'), 'TWR', 'IRR', 'CAGR', tr('Volatility', 'Zmienność'), 'Sharpe', tr('Max drawdown', 'Maks. obsun.')],
+        bottom=draw_table(canvas, bottom-0.025, [tr('Part', 'Część'), 'TWR', 'IRR', 'CAGR', tr('Volatility', 'Zmienność'), 'Sharpe', tr('Max drawdown', 'Maks. obsun.')],
                           risks, [0.22, 0.13, 0.13, 0.13, 0.14, 0.11, 0.14], ['left']+['right']*6, font_size=7.5)
         paragraphs(canvas, bottom-0.015, [short_history_warning(summary['days'])], color=WARNING)
         figures.append(fig)
     return figures
 
 
-def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
-    fig, canvas=new_page(tr('Sources over time and correlations', 'Źródła w czasie i korelacje'))
+def page_parts_charts(summary: dict, parts: list) -> plt.Figure:
+    fig, canvas=new_page(tr('Parts over time and correlations', 'Części w czasie i korelacje'))
     currency=summary['currency']
     index=summary['series']['value'].index
-    colors=[CATEGORICAL_COLORS[i%len(CATEGORICAL_COLORS)] for i in range(len(sources))]
-    labels=[item['name'] for item in sources]
-    values=np.vstack([item['full_series']['value'].clip(lower=0.0).to_numpy() for item in sources])
+    colors=[CATEGORICAL_COLORS[i%len(CATEGORICAL_COLORS)] for i in range(len(parts))]
+    labels=[item['name'] for item in parts]
+    values=np.vstack([item['full_series']['value'].clip(lower=0.0).to_numpy() for item in parts])
 
     ax=add_axes(fig, 0.11, 0.70, 0.83, 0.21)
-    style_axes(ax, tr(f'Value by source ({currency})', f'Wartość wg źródeł ({currency})'))
+    style_axes(ax, tr(f'Value by part ({currency})', f'Wartość wg części ({currency})'))
     ax.stackplot(index, values, colors=colors, labels=labels, alpha=0.9)
     date_axis(ax)
     number_axis(ax)
@@ -1761,13 +1768,13 @@ def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
     totals=values.sum(axis=0)
     shares=np.divide(values, totals, out=np.zeros_like(values), where=totals>0)*100.0
     ax=add_axes(fig, 0.11, 0.49, 0.83, 0.15)
-    style_axes(ax, tr('Share of sources in portfolio value (%)', 'Udział źródeł w wartości portfela (%)'))
+    style_axes(ax, tr('Share of parts in portfolio value (%)', 'Udział części w wartości portfela (%)'))
     ax.stackplot(index, shares, colors=colors, alpha=0.9)
     ax.set_ylim(0, 100)
     date_axis(ax)
     number_axis(ax, '%')
 
-    correlation=source_correlations(sources)
+    correlation=part_correlations(parts)
     count=len(correlation)
     ax=add_axes(fig, 0.27, 0.07, 0.58, 0.30)
     ax.set_title(tr('Correlation of weekly returns', 'Korelacja zwrotów tygodniowych'), loc='left', fontsize=9.5, fontweight='bold', color=INK, pad=6)
@@ -1791,13 +1798,17 @@ def page_sources_charts(summary: dict, sources: list) -> plt.Figure:
     return fig
 
 
-def page_source(summary: dict, item: dict) -> plt.Figure:
-    fig, canvas=new_page(tr(f"Source: {item['name']}", f"Źródło: {item['name']}")[:70])
+def page_part(summary: dict, item: dict) -> plt.Figure:
+    fig, canvas=new_page(tr(f"Part: {item['name']}", f"Część: {item['name']}")[:70])
     currency=summary['currency']
     series=item['series']
     risk=item['risk']
-    subtitle(canvas, tr(f"{item['type']}   ·   from {item['start']:%Y-%m-%d}   ·   report currency: {currency}",
-                        f"{item['type']}   ·   od {item['start']:%Y-%m-%d}   ·   waluta raportu: {currency}"))
+    # The asset types in the part (largest first), the number of directories when there are several, the start.
+    description=[', '.join(item['types'])]
+    if len(item['directories'])>1:
+        description.append(tr(f"{len(item['directories'])} directories", f"katalogi: {len(item['directories'])}"))
+    description+=[tr(f"from {item['start']:%Y-%m-%d}", f"od {item['start']:%Y-%m-%d}"), tr(f"report currency: {currency}", f"waluta raportu: {currency}")]
+    subtitle(canvas, fit_items(description[0], description[1:]))
     cards=[
         (tr('Current value', 'Wartość bieżąca'), fmt_money(item['current_value'], currency),
          tr(f"cost: {fmt_money(item['invested'], currency)}", f"koszt: {fmt_money(item['invested'], currency)}"), INK),
@@ -1838,14 +1849,16 @@ def page_source(summary: dict, item: dict) -> plt.Figure:
 
     heading(canvas, 0.355, tr('Instruments', 'Instrumenty'))
     shown=item['instruments'][:13]
+    mixed=len(item['types'])>1   # a Type column only when the part holds several asset types
     rows=[[
-        str(row['key'])[:20], fmt_number(row['value']),
+        str(row['key'])[:20], *([row['type'][:20]] if mixed else []), fmt_number(row['value']),
         fmt_pct(row['value']/item['current_value']*100.0, 1) if row['value']>0 and item['current_value'] else DASH,
         fmt_number(row['invested']), money_cell(row['revenue']), pct_cell(row['return_on_capital'], 1),
     ] for row in shown]
-    bottom=draw_table(canvas, 0.338, ['Instrument', tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share in source', 'Udział w źródle'), tr('Cost', 'Koszt'),
-                                      tr('Profit', 'Zysk'), tr('Profit / capital', 'Zysk / kapitał')],
-                      rows, [0.24, 0.18, 0.16, 0.15, 0.14, 0.13], ['left']+['right']*5, row_height=0.019, font_size=7.4)
+    headers=['Instrument', *([tr('Type', 'Typ')] if mixed else []), tr(f'Value ({currency})', f'Wartość ({currency})'), tr('Share in part', 'Udział w części'),
+             tr('Cost', 'Koszt'), tr('Profit', 'Zysk'), tr('Profit / capital', 'Zysk / kapitał')]
+    widths=[0.17, 0.17, 0.14, 0.12, 0.12, 0.14, 0.14] if mixed else [0.24, 0.18, 0.16, 0.15, 0.14, 0.13]
+    bottom=draw_table(canvas, 0.338, headers, rows, widths, ['left']*(2 if mixed else 1)+['right']*5, row_height=0.019, font_size=7.4)
     if len(item['instruments'])>len(shown):
         notes_block(canvas, bottom-0.008, [tr(f"Showing {len(shown)} of {len(item['instruments'])} instruments; the full list is in the “Portfolio positions” section.",
                                               f"Pokazano {len(shown)} z {len(item['instruments'])} instrumentów; pełna lista w sekcji „Pozycje w portfelu”.")])
@@ -1908,7 +1921,7 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
     return figures
 
 
-def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, transactions: list) -> plt.Figure:
+def page_income_detail(summary: dict, portfolio: Portfolio, parts: list, transactions: list) -> plt.Figure:
     fig, canvas=new_page(tr('Income in detail', 'Dochód szczegółowo'))
     currency=summary['currency']
     dividends=summary['series']['dividends'].diff().fillna(0.0).iloc[1:]
@@ -1927,11 +1940,11 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
         rows.append([str(year)]+[DASH if abs(monthly.get(month, 0.0))<0.005 else fmt_number(monthly[month], decimals) for month in range(1, 13)]+[fmt_number(of_year.sum())])
     bottom=draw_table(canvas, 0.878, [tr('Year', 'Rok'), *month_labels(), tr('Total', 'Razem')], rows, [0.07]+[0.0675]*12+[0.12], ['left']+['right']*13, font_size=6.8)
 
-    heading(canvas, bottom-0.03, tr(f'Realized profit (with dividends) by source and year ({currency})', f'Zysk zrealizowany (z dywidendami) wg źródeł i lat ({currency})'))
+    heading(canvas, bottom-0.03, tr(f'Realized profit (with dividends) by part and year ({currency})', f'Zysk zrealizowany (z dywidendami) wg części i lat ({currency})'))
     shown_years=years[-5:]
     rows=list()
     totals={year: 0.0 for year in shown_years}
-    for item in sources:
+    for item in parts:
         realized=item['full_series']['realized']+item['full_series']['dividends']
         cells=[item['name'][:20]]
         for year in shown_years:
@@ -1942,10 +1955,10 @@ def page_income_detail(summary: dict, portfolio: Portfolio, sources: list, trans
             cells.append(money_cell(gain))
         cells.append(money_cell(float(realized.iloc[-1])))
         rows.append(cells)
-    overall=sum(float((item['full_series']['realized']+item['full_series']['dividends']).iloc[-1]) for item in sources)
+    overall=sum(float((item['full_series']['realized']+item['full_series']['dividends']).iloc[-1]) for item in parts)
     rows.append([tr('Total', 'Razem')]+[money_cell(totals[year]) for year in shown_years]+[money_cell(overall)])
     columns=len(shown_years)+1
-    bottom=draw_table(canvas, bottom-0.047, [tr('Source', 'Źródło'), *[str(year) for year in shown_years], tr('Since inception', 'Od początku')], rows[-12:],
+    bottom=draw_table(canvas, bottom-0.047, [tr('Part', 'Część'), *[str(year) for year in shown_years], tr('Since inception', 'Od początku')], rows[-12:],
                       [0.28]+[0.72/columns]*columns, ['left']+['right']*columns, font_size=7.4)
 
     heading(canvas, bottom-0.03, tr('Dividends by instrument (payout currency)', 'Dywidendy wg instrumentów (waluta wypłaty)'))
@@ -1991,11 +2004,11 @@ def pages_transactions(transactions: list) -> list:
         fig, canvas=new_page(page_title(tr('Transaction history', 'Historia transakcji'), number, len(chunks)))
         subtitle(canvas, fit_items(tr(f"Operations: {len(transactions)}", f"Operacji: {len(transactions)}"), counted))
         rows=[[
-            f"{row['date']:%Y-%m-%d}", row['source'][:14], row['instrument'][:16], operation_label(row['operation']),
+            f"{row['date']:%Y-%m-%d}", row['part'][:14], row['instrument'][:16], operation_label(row['operation']),
             DASH if row['units'] is None else fmt_number(row['units'], 4).rstrip('0').rstrip(decimal_mark()),
             opt_number(row['price']), opt_number(row['amount']), row['currency'], row['note'][:22],
         ] for row in chunk]
-        bottom=draw_table(canvas, 0.905, [tr('Date', 'Data'), tr('Source', 'Źródło'), 'Instrument', tr('Operation', 'Operacja'), tr('Units', 'Jednostki'), tr('Price', 'Cena'),
+        bottom=draw_table(canvas, 0.905, [tr('Date', 'Data'), tr('Part', 'Część'), 'Instrument', tr('Operation', 'Operacja'), tr('Units', 'Jednostki'), tr('Price', 'Cena'),
                            tr('Amount', 'Kwota'), tr('Cur.', 'Wal.'), tr('Notes', 'Uwagi')],
                           rows, [0.11, 0.12, 0.14, 0.13, 0.09, 0.09, 0.10, 0.05, 0.17],
                           ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'left', 'left'], row_height=0.0198, font_size=6.6)
@@ -2187,8 +2200,8 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
                          goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY) -> list:
     """List of the additional pages (matplotlib figures) for the advanced report. summary is the
     result of generate_report.compute_summary."""
-    sources=build_source_summaries(portfolio, risk_free)
-    summary=dict(summary, source_profit={item['directory']: item['full_series']['profit'] for item in sources})
+    parts=build_part_summaries(portfolio, risk_free)
+    summary=dict(summary, part_profit={item['name']: item['full_series']['profit'] for item in parts})
     risk=compute_risk(summary['series']['twr'], risk_free)
     transactions=collect_transactions(portfolio)
 
@@ -2203,12 +2216,12 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
     figures+=[page_risk(summary, risk, risk_free), page_drawdowns(summary)]
     if summary['benchmark'] is not None:
         figures.append(page_benchmark(summary, risk, benchmark_name, risk_free))
-    figures+=pages_sources_overview(summary, sources)
-    figures.append(page_sources_charts(summary, sources))
-    figures+=[page_source(summary, item) for item in sources]
+    figures+=pages_parts_overview(summary, parts)
+    figures.append(page_parts_charts(summary, parts))
+    figures+=[page_part(summary, item) for item in parts]
     if price_charts:
         figures+=pages_prices(portfolio, summary, cache_dir, force_refresh)
-    figures.append(page_income_detail(summary, portfolio, sources, transactions))
+    figures.append(page_income_detail(summary, portfolio, parts, transactions))
     figures+=pages_transactions(transactions)
     figures.append(page_methodology(risk_free))
     return figures
