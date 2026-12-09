@@ -197,6 +197,14 @@ Turns a set of deposit/withdrawal transactions into a daily balance/interest Dat
 - optional progress-bar hook, driven by `Portfolio` (see below)
 - same `groupby`-based (not `iterrows()`/`pd.concat`-per-row) account split as `Stock`/`Commodity`/`Crypto`
 
+### 📄 `generate_report.py` (script, outside the package)
+
+Writes an A4 PDF report for a constructed `Portfolio`, drawn with `matplotlib` (`pip install matplotlib` — it is not a dependency of the library itself). From code: `build_report(portfolio, "report.pdf", benchmark=None, detail="simple", language="en", ...)`; from the command line: `python generate_report.py --source PART=DIRECTORY=TYPE ... --output report.pdf` (see `--help`; the console messages and `--help` are in Polish). `detail="simple"` gives a summary, structure, positions, performance and income-and-costs pages; `detail="advanced"` adds a goal tracker, results by period and month, risk and drawdown analysis, a benchmark comparison, one page per part, stock/ETF price charts with the trades marked, income details, the transaction history and the methodology.
+
+- **Languages.** `language` (`--language`) is the code of a file in `report_languages/`: `en` (default), `de`, `fr`, `pl`, `ru` and `zh` (Simplified Chinese). The file holds every text in the PDF, the number format (`1,234.56` in English, `1.234,56` in German, `1 234,56` in French/Polish/Russian) and the month names; a language that is not there is refused with a `ValueError`.
+- **Adding a language** is adding a file: copy `report_languages/en.json` to `<code>.json` and translate the values. Values are `str.format` templates — keep their `{placeholders}` (write `{{`/`}}` for a literal brace); a key you leave out falls back to the English text, so a partial translation works. `--language` lists whatever files exist, no code change needed. There are no plural forms: word number phrases so they do not depend on the number (`"directories: {count}"`).
+- **Fonts.** The default font covers Latin and Cyrillic. A language whose script it lacks lists fonts in its `locale.fonts` (`zh.json` names Microsoft YaHei, PingFang SC, Noto Sans CJK SC, ...); the installed ones are used for the missing glyphs, and without any of them installed a warning is printed and those characters are drawn as boxes.
+
 ## Distribution metrics
 
 Every calculator (`Stock`/`Commodity`/`Crypto`/`PolishRetailBonds`/`BankAccount`, and `Portfolio` itself) exposes the same four `{key: percentage}`-shaped dicts, keyed by ticker/symbol/bond-type/account. All four are computed the same way — each key's own "value" divided by the sum of every key's value, ×100 — the only thing that differs is what "value" measures, and that measurement differs by asset class:
@@ -280,6 +288,8 @@ Portfolio_calculator_library/
 ├── cache_library.py                     # DiskCache
 ├── bank_account_calculator_library.py   # BankAccount
 ├── calculator_mixins.py                 # shared merge()/__repr__/_split_by_ticker()/count_tickers() behavior
+├── generate_report.py                   # PDF report script (needs matplotlib), not part of the package API
+├── report_languages/                    # one <code>.json per report language (en, de, fr, pl, ru, zh)
 ├── __init__.py                          # re-exports the classes above at the package root
 ├── tests/                               # pytest suite — see Testing below
 └── LICENSE
@@ -435,6 +445,7 @@ pytest
 - plotly
 - tqdm
 - kaleido (optional — only needed to save charts to a file)
+- matplotlib (optional — only needed by `generate_report.py`)
 
 See `requirements.txt`/`pyproject.toml` for exact version bounds.
 

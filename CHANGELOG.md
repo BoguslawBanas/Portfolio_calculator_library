@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [0.6.1] - 2026-12-09
+
+### Added
+- `generate_report.py`: the report can be written in German (`de`), French (`fr`), Russian (`ru`)
+  and Simplified Chinese (`zh`), besides English and Polish - `--language`/`language=` takes the
+  code of any file in the new `report_languages/` directory.
+- Language files may list `locale.fonts`: fonts to fall back to for glyphs the default font lacks
+  (Chinese). Only installed ones are used; without any, a warning is printed.
+
+### Changed
+- `generate_report.py`: the report texts, the number format and the month names moved out of the
+  script into one `report_languages/<code>.json` per language (`en.json`, `pl.json` and the four
+  new ones). A language is added by adding a file, and keys it leaves out are taken from English.
+  `language='pl'`/`--language pl` and the report's output are unchanged; the `LANGUAGE_*`/
+  `LANGUAGES`/`MONTH_LABELS` constants and the inline `tr(english, polish)` helper are gone
+  (`t(key, **values)` replaces it). An unknown language is a `ValueError` listing the files found.
+- `generate_report.py`: long text no longer runs off the page in languages whose sentences are
+  longer than English: paragraphs are wrapped by measured width (and between characters for
+  Chinese, which has no spaces), and single-line notes shrink to fit.
+
 ## [0.6.0] - 2026-12-09
 
 ### Changed
