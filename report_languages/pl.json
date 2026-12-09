@@ -4,6 +4,7 @@
     "name": "Polski",
     "thousands_separator": "\u00a0",
     "decimal_mark": ",",
+    "fonts": [],
     "months": [
       "sty",
       "lut",

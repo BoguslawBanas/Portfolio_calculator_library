@@ -56,6 +56,7 @@ import json
 import sys
 import textwrap
 import unicodedata
+import warnings
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -71,6 +72,7 @@ if PACKAGE_PARENT not in sys.path:
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.dates as mdates
+import matplotlib.font_manager as font_manager
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -188,6 +190,21 @@ _language=DEFAULT_LANGUAGE
 _strings=_load_strings(DEFAULT_LANGUAGE)
 
 
+def _font_families(wanted: list, language: str) -> list:
+    """The matplotlib font families for a language: the default font first, then those of the language's
+    `locale.fonts` that are installed - matplotlib falls back to them glyph by glyph, so a language that needs
+    other glyphs (Chinese) gets them, and Latin text keeps the default look. Without any of them installed the
+    default is kept and the missing glyphs are shown as boxes - warned about once."""
+    families=list(plt.rcParams['font.family'])
+    if not wanted:
+        return families
+    installed={font.name for font in font_manager.fontManager.ttflist}
+    available=[name for name in wanted if name in installed]
+    if not available:
+        warnings.warn(f"Brak czcionki z znakami języka {language!r} (szukano: {', '.join(wanted)}) - część znaków może wyglądać jak puste ramki.")
+    return families+[name for name in available if name not in families]
+
+
 def t(key: str, /, **values) -> str:
     """The text `key` ('section.name') in the active language, with its {placeholders} filled in from values."""
     return _strings[key].format(**values)
@@ -200,12 +217,13 @@ def using_language(language: str):
     global _language, _strings
     if language not in available_languages():
         raise ValueError(f"Nieznany język raportu {language!r} (dozwolone: {', '.join(available_languages())}).")
-    previous=_language, _strings
+    previous=_language, _strings, plt.rcParams['font.family']
     _language, _strings=language, _load_strings(language)
+    plt.rcParams['font.family']=_font_families(_strings['locale.fonts'], language)
     try:
         yield
     finally:
-        _language, _strings=previous
+        _language, _strings, plt.rcParams['font.family']=previous
 
 
 def month_labels() -> tuple:

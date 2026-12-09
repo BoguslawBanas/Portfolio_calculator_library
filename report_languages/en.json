@@ -1,9 +1,10 @@
 {
-  "_comment": "Report texts. Placeholders are {name} (str.format); dates use {date:%Y-%m-%d}; write {{ and }} for literal braces. A language file may leave keys out - the English text is used for them. Sections follow the report's pages.",
+  "_comment": "Report texts. Placeholders are {name} (str.format); dates use {date:%Y-%m-%d}; write {{ and }} for literal braces. A language file may leave keys out - the English text is used for them. Sections follow the report's pages. locale.fonts: font families (installed ones are used, in this order) for glyphs the default font lacks, e.g. Chinese.",
   "locale": {
     "name": "English",
     "thousands_separator": ",",
     "decimal_mark": ".",
+    "fonts": [],
     "months": [
       "Jan",
       "Feb",
