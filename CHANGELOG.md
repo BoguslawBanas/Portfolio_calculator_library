@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [Unreleased]
+
+### Added
+- `generate_report.py`: a report of several portfolios. `build_report` accepts `{name: Portfolio}`
+  instead of one `Portfolio`: the first page is the total of all of them (cards, a table with a row
+  per portfolio, value and profit charts), then each portfolio follows with its own pages, named in
+  their title bars, each with its own benchmark (`benchmark={name: Benchmark}`,
+  `benchmark_name` one label or `{name: label}`). The total is computed from the sum of the
+  portfolios' daily series, so it equals one `Portfolio` over the same directories; the portfolios
+  must share `currency_to` and have no directory in common (`ValueError`). The advanced report's
+  goal tracker is one page of the total. A single `Portfolio` is reported as before.
+- `generate_report.py --portfolio NAME=FILE.json` (repeatable): the same from the command line;
+  the JSON holds the portfolio's `sources` and optionally its own `tickers`, `ter`,
+  `commodity_tickers`, `crypto_tickers`, `benchmark` and `benchmark_type`. Alternative to `--source`.
+- Five new report texts (`total` section) in every language file.
+
+### Changed
+- `generate_report.py`: the one-line subtitles of the summary and performance pages shrink to fit
+  the page like the other notes (a long German "best month" line ran past the margin).
+
 ## [0.6.1] - 2026-12-09
 
 ### Added
