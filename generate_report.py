@@ -17,10 +17,10 @@ income details, the transaction history and the
 methodology (the price pages download data from yfinance).
 
 The report language is chosen with the language argument: the code of a file in the report_languages
-directory ('en', the default, or 'pl'); on the command line, --language. The file holds the texts in
-the PDF, the number format (1,234.56 or 1 234,56) and the month names; a language is added by adding
-a file, and keys it leaves out are taken from English. Console messages and the command-line help
-stay in Polish.
+directory ('en', the default, 'de', 'fr', 'pl', 'ru' or 'zh'); on the command line, --language. The file
+holds the texts in the PDF, the number format (1,234.56 or 1 234,56), the month names and, for scripts the
+default font lacks (Chinese), fonts to fall back to; a language is added by adding a file, and keys it
+leaves out are taken from English. Console messages and the command-line help stay in Polish.
 
 The charts are drawn with matplotlib (already installed in the environment; the library itself uses
 plotly, but exporting that to a static PDF would additionally need `kaleido`). Dependency: `pip install matplotlib`.
@@ -2277,7 +2277,7 @@ def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', 
     goal=None skips the tracker page.
 
     title: the report title; by default it comes from the language file. language: the code of a file in
-    the report_languages directory ('en' by default, or 'pl') - the language of the texts in the PDF, the
+    the report_languages directory ('en' by default; also de, fr, pl, ru, zh) - the language of the texts in the PDF, the
     number format and the month names; ValueError for a language without a file."""
     with using_language(language):
         return _build_report(portfolio, output_path, benchmark, benchmark_name, title, detail, risk_free, price_charts,
