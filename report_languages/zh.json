@@ -82,6 +82,13 @@
     "commodities_on_purchase_days_the": "大宗商品：买入当天的结果为 {loss} (占支付金额的 {share})，主要由经销商的加价造成。这一亏损会拉低 TWR，并可能加深最大回撤。",
     "note_only_days_of_history": "注意：历史仅有 {days} 天。在如此短的时间内，波动率、夏普比率、索提诺比率等指标可靠性不高。"
   },
+  "total": {
+    "summary": "摘要",
+    "all_portfolios": "全部投资组合",
+    "portfolios": "投资组合",
+    "benchmarks_same_contributions": "基准 (相同投入)",
+    "summed_note": "合计为上表中各投资组合之和；后续页面分别介绍每个投资组合及其各自的基准。"
+  },
   "summary": {
     "as_of_period_days_report": "截至 {end:%Y-%m-%d}   ·   期间 {start:%Y-%m-%d} – {end:%Y-%m-%d} ({days} 天)   ·   报告币种：{currency}",
     "since_inception_unaffected_by_contributions": "自成立以来，不受投入影响",

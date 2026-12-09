@@ -72,6 +72,13 @@
     "commodities_on_purchase_days_the": "Surowce: w dniach zakupu wynik to {loss} ({share} zapłaconej kwoty), głównie przez marżę sprzedawcy. Ta strata obniża TWR i może pogłębiać maks. obsunięcie.",
     "note_only_days_of_history": "Uwaga: tylko {days} dni historii. Zmienność, Sharpe, Sortino i podobne miary są przy tak krótkim okresie mało wiarygodne."
   },
+  "total": {
+    "summary": "Podsumowanie",
+    "all_portfolios": "Wszystkie portfele",
+    "portfolios": "Portfele",
+    "benchmarks_same_contributions": "Benchmarki (te same wpłaty)",
+    "summed_note": "Sumy obejmują portfele z tabeli powyżej; każdy portfel jest opisany osobno na kolejnych stronach, z własnym benchmarkiem."
+  },
   "summary": {
     "as_of_period_days_report": "Stan na {end:%Y-%m-%d}   ·   okres {start:%Y-%m-%d} – {end:%Y-%m-%d} ({days} dni)   ·   waluta raportu: {currency}",
     "since_inception_unaffected_by_contributions": "od początku, bez wpływu wpłat",
