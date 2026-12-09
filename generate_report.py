@@ -55,6 +55,7 @@ import argparse
 import json
 import sys
 import textwrap
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -96,6 +97,8 @@ CARD='#f4f4ef'
 ACCENT='#1f3a5f'
 MARGIN=0.06
 CONTENT_WIDTH=1.0-2*MARGIN
+# Text must end before this x (page fraction): the right margin plus a small tolerance.
+RIGHT_EDGE=1.0-MARGIN+0.01
 
 # (source class, key of its label in the "asset_types" section of the language files)
 ASSET_TYPE_LABELS=(
@@ -570,10 +573,62 @@ def empty_note(ax, text: str):
     ax.text(0.5, 0.5, text, transform=ax.transAxes, ha='center', va='center', fontsize=9, color=MUTED)
 
 
+def _char_width(char: str) -> int:
+    """Width of a character in "Latin characters": 2 for the full-width ones (Chinese, ...), else 1."""
+    return 2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1
+
+
+def text_width(text: str) -> int:
+    return sum(_char_width(char) for char in text)
+
+
+def wrap_text(text: str, width: int) -> list:
+    """The text broken into lines of at most `width` Latin characters. Text without full-width characters is
+    wrapped at spaces (textwrap); text with them (Chinese has no spaces) may also break between characters."""
+    if text_width(text)==len(text):
+        return textwrap.wrap(text, width=width)
+    lines, line, used=[], '', 0
+    for char in text:
+        size=_char_width(char)
+        if used+size>width and line:
+            lines.append(line.rstrip())
+            line, used='', 0
+        if line or char!=' ':
+            line+=char
+            used+=size
+    return lines+[line.rstrip()] if line.strip() else lines
+
+
+def _text_extent(canvas, text: str, size: float, **kwargs) -> float:
+    """The width of the text on the page, as a fraction of the page width."""
+    item=canvas.text(0, 0, text, fontsize=size, **kwargs)
+    width=item.get_window_extent(canvas.figure.canvas.get_renderer()).width/canvas.figure.bbox.width
+    item.remove()
+    return width
+
+
+def edge_text(canvas, x: float, y: float, text: str, **kwargs):
+    """Left-aligned text that is shrunk (fit_text) if it would run past the right margin - languages differ in
+    how long the same sentence is."""
+    item=canvas.text(x, y, text, **kwargs)
+    fit_text(canvas, item, RIGHT_EDGE-x)
+    return item
+
+
 def paragraphs(canvas, y: float, texts: list,color: str=MUTED, size: float=6.8, step: float=0.0115):
     """Paragraphs wrapped to the page width, written from y downwards. None entries in the list are skipped."""
-    # The number of characters per line depends on the font size (125 at 6.8 pt).
-    lines=[line for text in texts if text for line in textwrap.wrap(text, width=int(850/size))]
+    # The number of characters per line starts from the font size (125 at 6.8 pt) and is reduced until the
+    # widest line fits - letters of other languages are wider than the average Latin one.
+    lines=[]
+    for text in texts:
+        if not text:
+            continue
+        width=int(850/size)
+        wrapped=wrap_text(text, width)
+        while width>20 and max(_text_extent(canvas, line, size) for line in wrapped)>RIGHT_EDGE-MARGIN:
+            width-=4
+            wrapped=wrap_text(text, width)
+        lines+=wrapped
     for number, line in enumerate(lines):
         canvas.text(MARGIN, y-number*step, line, fontsize=size, color=color, va='center')
 
@@ -715,7 +770,7 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
 def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
     fig, canvas=new_page(t('structure.portfolio_structure'))
     currency=summary['currency']
-    canvas.text(MARGIN, 0.925, t('structure.allocation_by_current_position_value'), fontsize=8.5, color=MUTED, va='center')
+    edge_text(canvas, MARGIN, 0.925, t('structure.allocation_by_current_position_value'), fontsize=8.5, color=MUTED, va='center')
 
     by_currency={key: float(value)/100.0*float(portfolio.total_current_value) for key, value in portfolio.distribution_by_currency_current_value.items()}
     by_instrument={row['key']: row['value'] for row in summary['positions']}
@@ -817,7 +872,7 @@ def page_positions(summary: dict, rows: list, page_number: int, page_count: int,
     if has_ter:
         notes.append(t('positions.ter_annual_fund_cost_already'))
     for number, note in enumerate(notes):
-        canvas.text(MARGIN, bottom-0.025-number*0.015, note, fontsize=6.8, color=MUTED, va='top')
+        edge_text(canvas, MARGIN, bottom-0.025-number*0.015, note, fontsize=6.8, color=MUTED, va='top')
     return fig
 
 
@@ -965,8 +1020,8 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
                     fontsize=11, fontweight='bold', color=INK, va='center')
         canvas.text(0.55, 0.235, t('income_costs.on_average_of_portfolio_value', weighted_ter=fmt_pct(summary['weighted_ter'], 3)),
                     fontsize=7.5, color=MUTED, va='center')
-        canvas.text(0.55, 0.21, t('income_costs.for_information_only_prices_are'),
-                    fontsize=6.8, color=MUTED, va='center')
+        edge_text(canvas, 0.55, 0.21, t('income_costs.for_information_only_prices_are'),
+                  fontsize=6.8, color=MUTED, va='center')
     else:
         empty_note(ax, t('income_costs.no_ter_data_ter_json'))
 
@@ -981,7 +1036,7 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
     ]
     canvas.text(MARGIN, 0.14, notes[0], fontsize=8, fontweight='bold', color=INK, va='top')
     for number, note in enumerate(notes[1:]):
-        canvas.text(MARGIN, 0.123-number*0.0135, note, fontsize=6.6, color=MUTED, va='top')
+        edge_text(canvas, MARGIN, 0.123-number*0.0135, note, fontsize=6.6, color=MUTED, va='top')
     return fig
 
 
@@ -1010,7 +1065,7 @@ def money_cell(value, decimals: int=2):
 
 
 def subtitle(canvas, text: str):
-    canvas.text(MARGIN, 0.925, text, fontsize=7.8, color=MUTED, va='center')
+    edge_text(canvas, MARGIN, 0.925, text, fontsize=7.8, color=MUTED, va='center')
 
 
 def fit_items(prefix: str, items: list, limit: int=SUBTITLE_MAX_CHARS, separator: str='   ·   ') -> str:
@@ -1018,7 +1073,7 @@ def fit_items(prefix: str, items: list, limit: int=SUBTITLE_MAX_CHARS, separator
     items, never in the middle of a word, and the line does not run off the page."""
     text=prefix
     for item in items:
-        if len(text)+len(separator)+len(item)>limit:
+        if text_width(text)+text_width(separator)+text_width(item)>limit:
             break
         text+=separator+item
     return text
@@ -1030,7 +1085,7 @@ def heading(canvas, y: float, text: str):
 
 def notes_block(canvas, y: float, lines: list, size: float=6.8, step: float=0.0145):
     for number, line in enumerate(lines):
-        canvas.text(MARGIN, y-number*step, line, fontsize=size, color=MUTED, va='top')
+        edge_text(canvas, MARGIN, y-number*step, line, fontsize=size, color=MUTED, va='top')
 
 
 def draw_cards(canvas, y_top: float, cards: list, per_row: int=4, height: float=0.072, gap: float=0.012) -> float:
