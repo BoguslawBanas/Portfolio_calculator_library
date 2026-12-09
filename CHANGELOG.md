@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
-## [Unreleased]
+## [0.6.1] - 2026-12-09
 
 ### Added
 - `generate_report.py`: the report can be written in German (`de`), French (`fr`), Russian (`ru`)
