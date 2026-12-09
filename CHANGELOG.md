@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [0.6.0] - 2026-12-09
+
+### Changed
+- **Breaking:** `Portfolio`'s `sources` argument is now `{part: {directory: source type}}` - each
+  part a named group of source directories (e.g. one broker, one account) - instead of the flat
+  `{directory: source type}`. The flat shape is no longer accepted: it raises a `ValueError`
+  that spells out the new one. Migrate by wrapping the old dict in one part, e.g.
+  `Portfolio({"main": {"data/stocks": "stock", ...}})`. `Portfolio.from_csv` wraps its single
+  directory in a part named after the directory's folder.
+- `Portfolio.holdings()` has a new `part` column (before `directory`).
+- `Plot.allocation_over_time_plot` has a new `by` argument before `path_to_save_fig`, so a call
+  passing `path_to_save_fig` positionally must now pass it by keyword.
+
+### Added
+- Parts: `Portfolio.directories_by_part`/`part_by_directory`, and `distribution_by_part` with its
+  `_currently_invested`/`_current_value`/`_revenue`/`_total_value`/`_capital_invested`/
+  `_capital_value` variants - each part's share of the whole portfolio, the sum of its
+  directories. Parts only group the reporting: `Portfolio.data` and the ticker/currency
+  allocations are still one portfolio.
+- `by='part'` on `Plot.allocation_plot`, `Plot.allocation_comparison_plot` and
+  `Plot.allocation_over_time_plot`.
+- `Portfolio` validates `sources` before fetching anything: a part that isn't a non-empty dict,
+  or a directory listed under two parts (it would be counted twice), raises `ValueError`.
+- `generate_report.py` - a script that writes a PDF report (A4, drawn with `matplotlib`) for a
+  constructed `Portfolio`: `build_report(portfolio, output_path, benchmark=None, detail='simple',
+  language='en', ...)`, or from the command line with
+  `--source PART=DIRECTORY=TYPE` (repeatable; a bare `DIRECTORY=TYPE` names the part after the
+  folder). The simple report has a summary, structure, positions, performance and
+  income-and-costs sections; `detail='advanced'` adds a goal tracker, results by period and month,
+  risk and drawdown analysis, a benchmark comparison, a comparison of parts with one page per
+  part (its directories summed, so TWR, IRR and risk are the part's as a whole), stock/ETF price
+  charts with the transactions marked, income details, the transaction history and the
+  methodology. The report is in English by default; `language='pl'` / `--language pl` gives
+  Polish (the console messages and `--help` stay Polish). `matplotlib` is needed to run it and is
+  not a declared dependency of the library.
+
 ## [0.5.1] - 2026-12-08
 
 ### Added
