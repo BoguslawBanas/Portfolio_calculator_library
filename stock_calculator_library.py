@@ -69,7 +69,8 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         progress_callback: optional zero-arg callback, once per ticker, after its price history
         is fetched/computed.
         cache_dir: caches each ticker's computed DataFrame, keyed by ticker/currency/
-        transactions, valid for the day written. Also passed to every Currency this constructs.
+        transactions, valid for the day written, and each ticker's native currency (see
+        ticker_currency). Also passed to every Currency this constructs.
         force_refresh: ignores any cached entry, recomputes, overwrites the cache.
         include_native_currency: also computes each ticker's DataFrame in its own native
         currency (self.native_data/native_currency), isolating it from FX movement against
@@ -131,7 +132,7 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         # FX pre-warm below and _fetch_one need it, and each lookup is a network request (before
         # this they asked separately: two requests per ticker, the first one sequential).
         # No progress_callback: the bar counts one step per ticker, after its prices are fetched.
-        ticker_currencies=Concurrency.run(dataframes, lambda df: self.ticker_currency(df, self.CSV_TICKER_COLUMN), max_workers=max_workers)
+        ticker_currencies=Concurrency.run(dataframes, lambda df: self.ticker_currency(df, self.CSV_TICKER_COLUMN, cache_dir, force_refresh), max_workers=max_workers)
         currency_of_ticker={self._get_ticker_from_dataframe(df): ticker_currency for df, ticker_currency in zip(dataframes, ticker_currencies)}
 
         # _compute_data returns the lifetime buy total alongside its DataFrame (same pattern as
@@ -285,11 +286,27 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
         # IMPORTANT! method works only after splitting dataframe into separate ones (each has information about a single ticker)
         return dataframe[self.CSV_TICKER_COLUMN].iloc[0]
 
-    @staticmethod
-    def ticker_currency(dataframe: pd.DataFrame, isin_column_name: str) -> str:
+    @classmethod
+    def ticker_currency(cls, dataframe: pd.DataFrame, isin_column_name: str, cache_dir: str=None, force_refresh: bool=False) -> str:
         """Uses 'fetch_currency' method from PriceSource class
-        to get information about currency which the instrument is noted."""
-        return PriceSource.fetch_currency(dataframe[isin_column_name].iloc[0])
+        to get information about currency which the instrument is noted.
+        With cache_dir, the answer is kept on disk (valid for the day written, like every other
+        entry) so a warm cache needs no yfinance request for it at all; it depends on the ticker
+        only. A missing currency (None) is never cached. force_refresh skips the read but still
+        writes."""
+        ticker=dataframe[isin_column_name].iloc[0]
+        cache=DiskCache(cache_dir) if cache_dir else None
+        cache_key=None
+        if cache is not None:
+            cache_key=DiskCache.make_key('ticker_currency-v1', ticker)
+            if not force_refresh:
+                cached=cache.get(cache_key)
+                if isinstance(cached, str):
+                    return cached
+        currency=PriceSource.fetch_currency(ticker)
+        if cache is not None and currency is not None:
+            cache.set(cache_key, currency)
+        return currency
 
     @classmethod
     def _load_sources(cls, directory: str) -> pd.DataFrame:

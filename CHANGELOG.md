@@ -28,6 +28,9 @@ or file layout.
 - `Stock` asks yfinance for each ticker's native currency once, in parallel on the thread pool,
   instead of twice (once sequentially in the FX pre-warm, again when fetching the ticker). Results
   are unchanged; it saves one request per ticker.
+- `Stock` keeps each ticker's native currency in the disk cache when `cache_dir` is set (key tag
+  `ticker_currency-v1`, valid for the day written, `force_refresh` honoured), so a warm cache needs
+  no yfinance `.info` request for it. A missing currency is never cached.
 
 ## [0.6.1] - 2026-12-09
 

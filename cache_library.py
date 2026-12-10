@@ -25,7 +25,8 @@ class DiskCache:
 
     def get(self, key: str) -> pd.DataFrame:
         """Returns the cached value for key (a DataFrame for Currency, a tuple for every
-        calculator - each caller checks the shape itself), or None on a cache miss or a stale
+        calculator, a string for a ticker's currency - each caller checks the shape itself), or
+        None on a cache miss or a stale
         (not computed today) entry."""
         path=self._path(key)
         if not os.path.exists(path):
