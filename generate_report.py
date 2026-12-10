@@ -25,8 +25,9 @@ leaves out are taken from English. Console messages and the command-line help st
 The charts are drawn with matplotlib (already installed in the environment; the library itself uses
 plotly, but exporting that to a static PDF would additionally need `kaleido`). Dependency: `pip install matplotlib`.
 
-The script sits next to the Portfolio_calculator_library directory (not inside it). Command-line usage
-(from anywhere - the script adds its own directory to sys.path so that the package can be imported):
+The script sits inside the Portfolio_calculator_library directory (in the repo root). Command-line usage
+(from anywhere - the script adds the parent of that directory to sys.path so that the package can be
+imported; a folder with another name needs the package installed instead):
 
     python generate_report.py ^
         --source broker=data/stocks=stock --source broker=data/bonds=bonds --source bank=data/bank=bank_account ^
@@ -65,8 +66,9 @@ from pathlib import Path
 
 # The library modules use relative imports, so they must be loaded as the package
 # `Portfolio_calculator_library` - its parent directory must be on sys.path. This script sits
-# right in that directory (next to the Portfolio_calculator_library folder), so its own directory is enough.
-PACKAGE_PARENT=str(Path(__file__).resolve().parent)
+# inside that directory (next to __init__.py), so the parent of its own directory is what is needed
+# (the folder itself must be named Portfolio_calculator_library, or the package installed).
+PACKAGE_PARENT=str(Path(__file__).resolve().parent.parent)
 if PACKAGE_PARENT not in sys.path:
     sys.path.insert(0, PACKAGE_PARENT)
 
