@@ -28,6 +28,7 @@ Fetches stock/ETF price history and turns a set of buy/sell/dividend transaction
 
 - historical prices via `yfinance`, forward-filled to a continuous daily calendar
 - foreign-currency instruments converted to a target currency via `Currency`
+- each ticker's native currency is asked of `yfinance` once per construction, in parallel on the same thread pool as the price fetches; with `cache_dir` the answer is also kept on disk for the day, so a warm cache needs no `yfinance` request for it
 - full or partial sells, tracked against a running average cost basis
 - dividends and dividend/sell tax tracked separately from price gains — the `dividend`/`dividend_tax` figures in the CSV are assumed to already be in that ticker's own native currency as reported by `yfinance` (the same one its buy/sell rows use), not necessarily the currency your broker actually paid the dividend in; convert it yourself first if the two differ
 - optional progress-bar hook, driven by `Portfolio` (see below)
@@ -129,9 +130,10 @@ Simulates buying a single ticker — or a weighted basket of several — with th
 Disk cache backing the optional `cache_dir`/`force_refresh` arguments on `Stock`/`PolishRetailBonds`/`Commodity`/`Crypto`/`Currency`/`BankAccount`/`Portfolio` — opt-in, off by default.
 
 - caches each source's fully computed DataFrame (price history already fetched, transactions already walked), so a same-day re-run skips both the `yfinance` calls and the recomputation entirely
+- `Stock` also caches each ticker's native currency (a short string, key tag `ticker_currency-v1`, depending on the ticker only), so even the currency lookup is skipped on a same-day re-run; a missing currency is never cached
 - a cache entry is valid only for the day it was written — every calculator fetches price/rate history up to "today", so entries auto-invalidate the next calendar day
 - also invalidates on any change to the underlying inputs (an edited/added/removed transaction, a different ticker/currency pair) by folding a hash of them into the cache key, independent of the day-based expiry
-- `force_refresh=True` bypasses a cache read for one run without touching disk — a per-call cold start
+- `force_refresh=True` bypasses a cache read for one run (including the currency lookup) without touching disk — a per-call cold start
 - `DiskCache(cache_dir).clear()` deletes every cached entry, plus `evict_stale_if_due()`'s marker file if present (the directory itself is left in place) — use it to force a clean slate by hand
 - `DiskCache(cache_dir).evict_stale()` deletes only entries not computed today (already worthless to `get()` — an entry either gets recomputed today, in which case `set()` overwrites it anyway, or nothing ever recomputes that key again, in which case it was orphaned and this reclaims its space). An unconditional, full `cache_dir` scan (open + unpickle every entry) every time it's called
 - `DiskCache(cache_dir).evict_stale_if_due()` — the throttled version of `evict_stale()`: skips the scan entirely if it already ran today, remembered via a small marker file in `cache_dir`, so repeated calls the same day cost an O(1) marker check instead of an O(cache size) scan. `Portfolio` calls this automatically once (at most) per calendar day at the end of construction whenever `cache_dir` is set, so orphaned entries (a removed ticker, an edited transaction) get swept up without any manual cleanup step or per-construction scan overhead
