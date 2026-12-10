@@ -25,6 +25,9 @@ or file layout.
 ### Changed
 - `generate_report.py`: the one-line subtitles of the summary and performance pages shrink to fit
   the page like the other notes (a long German "best month" line ran past the margin).
+- `Stock` asks yfinance for each ticker's native currency once, in parallel on the thread pool,
+  instead of twice (once sequentially in the FX pre-warm, again when fetching the ticker). Results
+  are unchanged; it saves one request per ticker.
 
 ## [0.6.1] - 2026-12-09
 

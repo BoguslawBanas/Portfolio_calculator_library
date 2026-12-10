@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from Portfolio_calculator_library import Stock
+from Portfolio_calculator_library import PriceSource, Stock
 
 
 def build_stock(make_source_dir, make_tickers_json, csv_files, tickers, currency_to='usd', **kwargs):
@@ -282,6 +282,30 @@ def test_currency_cache_deduplicates_the_fx_fetch_across_tickers_sharing_a_curre
     mock_yfinance.call_log=list()
     Stock(stock_dir, tickers_json, 'usd', currency_cache=dict())
     assert mock_yfinance.call_log.count('EURUSD=X')==1
+
+
+@pytest.mark.parametrize('currency_cache', [None, dict()])
+def test_each_tickers_native_currency_is_looked_up_once(make_source_dir, make_tickers_json, monkeypatch, currency_cache):
+    # The FX pre-warm (only with a currency_cache) and the per-ticker fetch both need the
+    # ticker's currency; each used to ask yfinance separately - two requests per ticker.
+    asked=list()
+    original=PriceSource.fetch_currency
+
+    def counting(ticker, *args, **kwargs):
+        asked.append(ticker)
+        return original(ticker, *args, **kwargs)
+
+    monkeypatch.setattr(PriceSource, 'fetch_currency', staticmethod(counting))
+    stock=build_stock(
+        make_source_dir, make_tickers_json,
+        {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                    "2024-01-15,DE0000000001,5,100.0,0.0\n"
+                    "2024-01-20,US0000000002,2,200.0,0.0\n"},
+        {"DE0000000001": "FAKEEUR", "US0000000002": "FAKEUSD"},
+        currency_cache=currency_cache,
+    )
+    assert sorted(asked)==['FAKEEUR', 'FAKEUSD']
+    assert stock.currency_by_ticker=={'FAKEEUR': 'eur', 'FAKEUSD': 'usd'}
 
 
 def test_currency_cache_dedup_holds_even_when_the_later_dated_ticker_is_listed_first(make_source_dir, make_tickers_json, mock_yfinance):
