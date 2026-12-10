@@ -1,6 +1,6 @@
 # Portfolio Library
 
-[![Tests](https://github.com/bbanas16/Portfolio_calculator_library/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/bbanas16/Portfolio_calculator_library/actions/workflows/tests.yml)
+[![Tests](https://github.com/BoguslawBanas/Portfolio_calculator_library/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/BoguslawBanas/Portfolio_calculator_library/actions/workflows/tests.yml)
 
 A Python library for tracking the performance of an investment portfolio, combining stocks/ETFs, Polish retail treasury bonds, physical commodities, crypto, and bank accounts into a single aggregated view. Price data comes from `yfinance`; every chart is built with `plotly`.
 
@@ -63,7 +63,7 @@ Daily FX rates via `yfinance`, used internally by `Stock`/`Commodity`/`Crypto`/`
 
 ### 🔌 `price_source_library.PriceSource`
 
-The single seam every `yfinance` price-history fetch goes through — `Stock`/`Commodity`/`Crypto`/`Currency`/`Benchmark` each call `PriceSource.fetch_history(ticker, **history_kwargs)` instead of `yf.Ticker(...).history(...)` directly. Analogically, the class is also used to get information about ticker's currency `PriceSource.fetch_currency(ticker).`
+The single seam every `yfinance` price-history fetch goes through — `Stock`/`Commodity`/`Crypto`/`Currency`/`Benchmark` each call `PriceSource.fetch_history(ticker, **history_kwargs)` instead of `yf.Ticker(...).history(...)` directly. Analogically, the class is also used to get information about ticker's currency, `PriceSource.fetch_currency(ticker)`.
 
 - retries a failed fetch (any exception `yfinance`/its HTTP layer raises — a transient network hiccup, a rate-limit response) with exponential backoff, up to `max_retries` times (default 3) before re-raising, instead of one failure aborting the whole `Portfolio` construction
 - an invalid/delisted ticker isn't retried — `yfinance` returns an empty DataFrame for that (a normal result, not an exception), and each caller already raises its own specific `ValueError` for it
@@ -133,7 +133,7 @@ Disk cache backing the optional `cache_dir`/`force_refresh` arguments on `Stock`
 - `Stock` also caches each ticker's native currency (a short string, key tag `ticker_currency-v1`, depending on the ticker only), so even the currency lookup is skipped on a same-day re-run; a missing currency is never cached
 - a cache entry is valid only for the day it was written — every calculator fetches price/rate history up to "today", so entries auto-invalidate the next calendar day
 - also invalidates on any change to the underlying inputs (an edited/added/removed transaction, a different ticker/currency pair) by folding a hash of them into the cache key, independent of the day-based expiry
-- `force_refresh=True` bypasses a cache read for one run (including the currency lookup) without touching disk — a per-call cold start
+- `force_refresh=True` bypasses the cache read for one run (including the currency lookup) and writes the fresh result back — a per-call cold start
 - `DiskCache(cache_dir).clear()` deletes every cached entry, plus `evict_stale_if_due()`'s marker file if present (the directory itself is left in place) — use it to force a clean slate by hand
 - `DiskCache(cache_dir).evict_stale()` deletes only entries not computed today (already worthless to `get()` — an entry either gets recomputed today, in which case `set()` overwrites it anyway, or nothing ever recomputes that key again, in which case it was orphaned and this reclaims its space). An unconditional, full `cache_dir` scan (open + unpickle every entry) every time it's called
 - `DiskCache(cache_dir).evict_stale_if_due()` — the throttled version of `evict_stale()`: skips the scan entirely if it already ran today, remembered via a small marker file in `cache_dir`, so repeated calls the same day cost an O(1) marker check instead of an O(cache size) scan. `Portfolio` calls this automatically once (at most) per calendar day at the end of construction whenever `cache_dir` is set, so orphaned entries (a removed ticker, an edited transaction) get swept up without any manual cleanup step or per-construction scan overhead
@@ -146,7 +146,7 @@ Charts for a constructed `Portfolio`, built entirely on `plotly`:
 - `performance_plot(metric='irr')` — return over time, as a line or a candlestick chart. `metric='irr'` (default) charts the money-weighted `Irr` (needs `calculate_irr()` first); `metric='twr'` charts the time-weighted `Twr` (no prerequisite)
 - `benchmark_comparison_plot(metric='irr')` — overlays this portfolio's own return against a `Benchmark`'s (see `Portfolio.simulate_benchmark`/`benchmark_calculator_library.Benchmark` above), so the gap between the two lines is the portfolio's edge (or lag) over having put the money into the benchmark instead. With `metric='irr'` both are money-weighted over the same cash-flow timing; with `metric='twr'` both are time-weighted, so the benchmark's line is simply its own total return. Equivalent to `performance_plot(kind='plot', benchmark=...)`, which supersedes it
 - `revenue_plot` — total gain over time, skipping IRR; dividends either summed into revenue or shown as a separate line
-- `money_plot`/`performance_plot` (`kind='plot'` only)/`revenue_plot` all accept an optional `benchmark` (a `Benchmark`, same as `benchmark_comparison_plot`) to overlay a same-shaped line from it — `money_plot`/`revenue_plot` overlay the benchmark's own revenue/profit (a money-value comparison), `performance_plot` its IRR
+- `money_plot`/`performance_plot` (`kind='plot'` only)/`revenue_plot` all accept an optional `benchmark` (a `Benchmark`, same as `benchmark_comparison_plot`) to overlay a same-shaped line from it — `money_plot`/`revenue_plot` overlay the benchmark's own revenue/profit (a money-value comparison), `performance_plot` its IRR (or its `Twr` with `metric='twr'`)
 - `drawdown_plot(method='twr')` — running peak-to-trough decline over time, as a percentage off its own running all-time high. `method='twr'` (default) measures it on a time-weighted return index: each day's return is that day's change in `Profit` divided by the market value held the day before plus any money added that day, so deposits, withdrawals, sells and bond maturities don't count as gains or losses — only market moves, dividends and interest do. `method='value'` measures it on total value (`Money_invested + Profit`) instead, cash flows included — a sell or withdrawal shows as a decline even at a profit, and a deposit can hide a market loss
 - `cashflow_plot` — net contributions/withdrawals per resample period, as bars colored by sign
 - `realized_vs_unrealized_profit_plot` — `Profit` split into its realized and unrealized (incl. dividends) components, as a stacked area
@@ -201,7 +201,7 @@ Turns a set of deposit/withdrawal transactions into a daily balance/interest Dat
 
 ### 📄 `generate_report.py` (script, outside the package)
 
-Writes an A4 PDF report for a constructed `Portfolio`, drawn with `matplotlib` (`pip install matplotlib` — it is not a dependency of the library itself). From code: `build_report(portfolio, "report.pdf", benchmark=None, detail="simple", language="en", ...)`; from the command line: `python generate_report.py --source PART=DIRECTORY=TYPE ... --output report.pdf` (see `--help`; the console messages and `--help` are in Polish). `detail="simple"` gives a summary, structure, positions, performance and income-and-costs pages; `detail="advanced"` adds a goal tracker, results by period and month, risk and drawdown analysis, a benchmark comparison, one page per part, stock/ETF price charts with the trades marked, income details, the transaction history and the methodology.
+Writes an A4 PDF report for a constructed `Portfolio`, drawn with `matplotlib` (`pip install matplotlib` — it is not a dependency of the library itself). From code: `build_report(portfolio, "report.pdf", benchmark=None, detail="simple", language="en", ...)`; from the command line: `python generate_report.py --source PART=DIRECTORY=TYPE ... --output report.pdf` (runs from any directory; `--source` may also be a bare `DIRECTORY=TYPE`, the part is then named after the folder; see `--help`, the console messages and `--help` are in Polish). `detail="simple"` gives a summary, structure, positions, performance and income-and-costs pages; `detail="advanced"` adds a goal tracker, results by period and month, risk and drawdown analysis, a benchmark comparison, one page per part, stock/ETF price charts with the trades marked, income details, the transaction history and the methodology.
 
 - **Several portfolios in one report.** Pass a dictionary `{name: Portfolio}` instead of one `Portfolio`: the first page is the **total** of all of them (the summary cards, a table with a row per portfolio, and the value and profit charts with a line per portfolio), then each portfolio follows with its own pages, its name at the start of every page title — kept separate, each with its own benchmark. `benchmark` is `{name: Benchmark}` for the portfolios that have one and `benchmark_name` one label for all or `{name: label}`; the total page draws a benchmark line only when every portfolio has one. With `detail="advanced"` the goal tracker is a page of the total (not of each portfolio). The total is the sum of the portfolios' daily series, with TWR and IRR computed from the sums, so it equals what one `Portfolio` holding all the same directories would report. All portfolios must have the same `currency_to` and no directory in common (a `ValueError` otherwise: the total would add up different units, or count a directory twice). If the portfolios share a currency, tickers and benchmark you do not need this — put each in its own *part* of one `Portfolio` instead (see `Portfolio`'s `sources`).
   ```python
@@ -294,22 +294,28 @@ Portfolio_calculator_library/
 ├── price_source_library.py              # PriceSource
 ├── concurrency_library.py               # Concurrency
 ├── portfolio_calculator_library.py      # Portfolio
+├── benchmark_calculator_library.py      # Benchmark
 ├── plot_library.py                      # Plot
 ├── cache_library.py                     # DiskCache
 ├── bank_account_calculator_library.py   # BankAccount
-├── calculator_mixins.py                 # shared merge()/__repr__/_split_by_ticker()/count_tickers() behavior
+├── calculator_mixins.py                 # shared mixins (merge, __repr__, ticker split, capital invested, IRR) and money/TWR helpers
 ├── generate_report.py                   # PDF report script (needs matplotlib), not part of the package API
 ├── report_languages/                    # one <code>.json per report language (en, de, fr, pl, ru, zh)
 ├── __init__.py                          # re-exports the classes above at the package root
 ├── tests/                               # pytest suite — see Testing below
+├── example_data/                        # older, small example scripts with their data (not kept up to date)
+├── README.md, CHANGELOG.md, ROADMAP.md  # documentation, release history, known gaps
+├── pyproject.toml, requirements.txt     # packaging and dependencies
 └── LICENSE
 ```
+
+`bonds_lists/` (the Ministry of Finance's *listy emisyjne* the bond registry was transcribed from) is only used locally and is not bundled — see `.gitignore`.
 
 ## Installation
 
 The modules use relative imports (`from .module import ...`), so they're meant to be used as a package — `__init__.py` (tracked in the repo, re-exporting each class above) is what makes that work. Either:
 
-- **Just the dependencies** — install from `requirements.txt` and put the repo's *parent* directory on `sys.path` yourself (see `example_data/example.py` for a working example of that setup) so `Portfolio_calculator_library` resolves as a package:
+- **Just the dependencies** — install from `requirements.txt` and put the repo's *parent* directory on `sys.path` yourself (`sys.path.insert(0, "path/to/parent")` in your script, or the `PYTHONPATH` environment variable; the repo folder must be named `Portfolio_calculator_library`) so it resolves as a package:
   ```bash
   pip install -r requirements.txt
   ```
@@ -437,7 +443,7 @@ plot.benchmark_comparison_plot(mixed_benchmark, benchmark_name="60% SPY / 40% go
 
 ## Testing
 
-`tests/` holds an automated `pytest` suite — one module per calculator (`test_stock_calculator.py`, `test_bonds_calculator.py`, `test_commodity_calculator.py`, `test_crypto_calculator.py`, `test_bank_account_calculator.py`, `test_currency_calculator.py`, `test_cache_library.py`, `test_benchmark_calculator.py`) plus `test_portfolio_calculator.py` for the multi-source integration layer. Every test runs against synthetic, fixed CSV data written to a temp directory — `yfinance.Ticker` is monkeypatched suite-wide (see `tests/conftest.py`) to a deterministic fake price series, so the suite needs no network access and never depends on real market data.
+`tests/` holds an automated `pytest` suite — one module per library file (`test_stock_calculator.py`, `test_bonds_calculator.py`, `test_commodity_calculator.py`, `test_crypto_calculator.py`, `test_bank_account_calculator.py`, `test_currency_calculator.py`, `test_benchmark_calculator.py`, `test_cache_library.py`, `test_concurrency_library.py`, `test_price_source_library.py`, `test_plot_library.py`, and `test_calculator_mixins.py` for the standalone helpers such as `twr_percent`) plus `test_portfolio_calculator.py` for the multi-source integration layer. `generate_report.py` and the `report_languages/` files are not covered by it. Every test runs against synthetic, fixed CSV data written to a temp directory — `yfinance.Ticker` is monkeypatched suite-wide (see `tests/conftest.py`) to a deterministic fake price series, so the suite needs no network access and never depends on real market data.
 
 ```bash
 pip install -e ".[test]"   # or: pip install pytest

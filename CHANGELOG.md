@@ -32,6 +32,13 @@ or file layout.
   `ticker_currency-v1`, valid for the day written, `force_refresh` honoured), so a warm cache needs
   no yfinance `.info` request for it. A missing currency is never cached.
 
+### Fixed
+- `python generate_report.py` no longer fails with `ModuleNotFoundError: Portfolio_calculator_library`:
+  the script now puts the *parent* of the repo folder on `sys.path` (it used to add the repo folder
+  itself), so it runs from any directory without setting `PYTHONPATH`.
+- README: the tests badge pointed at another GitHub account, the project structure and tests lists
+  were incomplete, and the installation text referred to an example script that does not exist.
+
 ## [0.6.1] - 2026-12-09
 
 ### Added
