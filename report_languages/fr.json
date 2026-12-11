@@ -72,6 +72,13 @@
     "commodities_on_purchase_days_the": "Matières premières : les jours d'achat, le résultat est de {loss} ({share} du montant payé), principalement à cause de la marge du négociant. Cette perte réduit le TWR et peut creuser le drawdown maximal.",
     "note_only_days_of_history": "Remarque : seulement {days} jours d'historique. La volatilité, les ratios de Sharpe et de Sortino et les mesures similaires sont peu fiables sur une période aussi courte."
   },
+  "total": {
+    "summary": "Résumé",
+    "all_portfolios": "Tous les portefeuilles",
+    "portfolios": "Portefeuilles",
+    "benchmarks_same_contributions": "Indices de référence (mêmes apports)",
+    "summed_note": "Les totaux sont la somme des portefeuilles ci-dessus ; chacun est décrit séparément dans les pages suivantes, avec son propre indice de référence."
+  },
   "summary": {
     "as_of_period_days_report": "Au {end:%Y-%m-%d}   ·   période {start:%Y-%m-%d} – {end:%Y-%m-%d} ({days} jours)   ·   devise du rapport : {currency}",
     "since_inception_unaffected_by_contributions": "depuis l'origine, indépendant des apports",

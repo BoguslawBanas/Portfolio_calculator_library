@@ -25,8 +25,9 @@ leaves out are taken from English. Console messages and the command-line help st
 The charts are drawn with matplotlib (already installed in the environment; the library itself uses
 plotly, but exporting that to a static PDF would additionally need `kaleido`). Dependency: `pip install matplotlib`.
 
-The script sits next to the Portfolio_calculator_library directory (not inside it). Command-line usage
-(from anywhere - the script adds its own directory to sys.path so that the package can be imported):
+The script sits inside the Portfolio_calculator_library directory (in the repo root). Command-line usage
+(from anywhere - the script adds the parent of that directory to sys.path so that the package can be
+imported; a folder with another name needs the package installed instead):
 
     python generate_report.py ^
         --source broker=data/stocks=stock --source broker=data/bonds=bonds --source bank=data/bank=bank_account ^
@@ -53,6 +54,7 @@ Usage from code:
 
 import argparse
 import json
+import os
 import sys
 import textwrap
 import unicodedata
@@ -64,8 +66,9 @@ from pathlib import Path
 
 # The library modules use relative imports, so they must be loaded as the package
 # `Portfolio_calculator_library` - its parent directory must be on sys.path. This script sits
-# right in that directory (next to the Portfolio_calculator_library folder), so its own directory is enough.
-PACKAGE_PARENT=str(Path(__file__).resolve().parent)
+# inside that directory (next to __init__.py), so the parent of its own directory is what is needed
+# (the folder itself must be named Portfolio_calculator_library, or the package installed).
+PACKAGE_PARENT=str(Path(__file__).resolve().parent.parent)
 if PACKAGE_PARENT not in sys.path:
     sys.path.insert(0, PACKAGE_PARENT)
 
@@ -114,6 +117,8 @@ POSITIONS_PER_PAGE=38
 DETAIL_SIMPLE='simple'
 DETAIL_ADVANCED='advanced'
 DETAIL_LEVELS=(DETAIL_SIMPLE, DETAIL_ADVANCED)
+# Keys of a --portfolio JSON file (the command line).
+PORTFOLIO_CONFIG_KEYS=('sources', 'tickers', 'ter', 'commodity_tickers', 'crypto_tickers', 'benchmark', 'benchmark_type')
 # The language files: LANGUAGES_DIR/<code>.json (see "Report language" below).
 LANGUAGES_DIR=Path(__file__).resolve().parent/'report_languages'
 DEFAULT_LANGUAGE='en'
@@ -509,16 +514,37 @@ def group_smallest(items: dict, max_slices: int=7) -> dict:
 # Drawing elements
 # --------------------------------------------------------------------------------------------
 
+# The name put before every page title while a portfolio's section of a multi-portfolio report is built
+# (using_section); empty for a report of one portfolio.
+_section=''
+
+
+@contextmanager
+def using_section(name: str):
+    """Puts `name` before the title of every page created in the block (new_page) and restores the previous
+    one afterwards - the pages of one portfolio in a report of several."""
+    global _section
+    previous=_section
+    _section=name
+    try:
+        yield
+    finally:
+        _section=previous
+
+
 def new_page(title: str) -> tuple:
     """An empty A4 page with a title bar. Returns (fig, canvas): canvas is a transparent full-page axes
-    in 0-1 coordinates on which text/rectangles are drawn; the charts are separate axes."""
+    in 0-1 coordinates on which text/rectangles are drawn; the charts are separate axes. Inside
+    using_section the title starts with the section's name (and shrinks to fit the bar if needed)."""
     fig=plt.figure(figsize=A4_INCHES)
     canvas=fig.add_axes([0, 0, 1, 1])
     canvas.set_xlim(0, 1)
     canvas.set_ylim(0, 1)
     canvas.axis('off')
     canvas.add_patch(Rectangle((0, 0.955), 1, 0.045, color=ACCENT, lw=0))
-    canvas.text(MARGIN, 0.9775, title, color='white', fontsize=13, fontweight='bold', va='center')
+    label=canvas.text(MARGIN, 0.9775, f"{_section} · {title}" if _section else title, color='white', fontsize=13, fontweight='bold', va='center')
+    if _section:
+        fit_text(canvas, label, CONTENT_WIDTH)
     fig._canvas=canvas
     return fig, canvas
 
@@ -721,12 +747,9 @@ def draw_donut(ax, items: dict, title: str):
 # Pages
 # --------------------------------------------------------------------------------------------
 
-def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
-    fig, canvas=new_page(title)
+def draw_summary_cards(canvas, summary: dict):
+    """The eight figures of the summary page (two rows of four cards), from compute_summary's dictionary."""
     currency=summary['currency']
-    canvas.text(MARGIN, 0.925, t('summary.as_of_period_days_report', end=summary['end'], start=summary['start'], days=summary['days'], currency=currency),
-                fontsize=8.5, color=MUTED, va='center')
-
     twr_sub=t('summary.since_inception_unaffected_by_contributions')
     if summary['twr_annual'] is not None:
         twr_sub=t('summary.per_year', twr_annual=fmt_pct(summary['twr_annual'], 2, True))
@@ -758,10 +781,10 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
         row, column=divmod(number, 4)
         draw_card(canvas, MARGIN+column*(card_width+gap), 0.83-row*(card_height+gap), card_width, card_height, label, value, sub, color)
 
-    paragraphs(canvas, 0.7225, [return_gap_note(summary['twr'], summary['irr']), buy_day_note(summary['commodity_buy_days'], currency)])
 
-    series=summary['series']
-    ax=add_axes(fig, 0.11, 0.425, 0.83, 0.23)
+def draw_value_chart(fig, series: dict, rect: tuple):
+    """Portfolio value against the cost basis of what is held, the gap shaded green (above) or red (below)."""
+    ax=add_axes(fig, *rect)
     style_axes(ax, t('summary.portfolio_value_vs_cost_basis'))
     ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.6, label=t('summary.current_value_cost_unrealized_profit'))
     ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.2, label=t('summary.cost_basis_of_held_assets'))
@@ -771,17 +794,74 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=7.5, frameon=False)
 
-    ax=add_axes(fig, 0.11, 0.085, 0.83, 0.265)
+
+def draw_profit_chart(fig, series: dict, benchmark_profit, benchmark_label: str, rect: tuple, label: str, by_portfolio: dict=None):
+    """Cumulative total profit with the benchmark's (if any) dashed. by_portfolio ({name: profit series}) adds
+    a thin line for each portfolio under the total one - the total page of a multi-portfolio report."""
+    ax=add_axes(fig, *rect)
     style_axes(ax, t('summary.cumulative_total_profit_realized_unrealized'))
-    ax.plot(series['profit'].index, series['profit'], color=CATEGORICAL_COLORS[0], lw=1.6, label=t('common.portfolio'))
+    ax.plot(series['profit'].index, series['profit'], color=CATEGORICAL_COLORS[0], lw=1.6, label=label)
     ax.fill_between(series['profit'].index, series['profit'], 0, where=series['profit']>=0, color=COLOR_GOOD, alpha=0.12, lw=0)
     ax.fill_between(series['profit'].index, series['profit'], 0, where=series['profit']<0, color=COLOR_CRITICAL, alpha=0.15, lw=0)
-    if summary['benchmark'] is not None:
-        ax.plot(series['profit'].index, summary['benchmark']['profit'], color=CATEGORICAL_COLORS[2], lw=1.3, ls='--', label=t('summary.same_contributions', benchmark_name=benchmark_name))
+    for number, (name, profit) in enumerate((by_portfolio or {}).items(), start=3):
+        ax.plot(profit.index, profit, color=CATEGORICAL_COLORS[number%len(CATEGORICAL_COLORS)], lw=1.0, label=name)
+    if benchmark_profit is not None:
+        ax.plot(series['profit'].index, benchmark_profit, color=CATEGORICAL_COLORS[2], lw=1.3, ls='--', label=benchmark_label)
     ax.axhline(0, color=GRID, lw=1)
     date_axis(ax)
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=7.5, frameon=False)
+
+
+def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
+    fig, canvas=new_page(title)
+    currency=summary['currency']
+    edge_text(canvas, MARGIN, 0.925, t('summary.as_of_period_days_report', end=summary['end'], start=summary['start'], days=summary['days'], currency=currency),
+              fontsize=8.5, color=MUTED, va='center')
+    draw_summary_cards(canvas, summary)
+    paragraphs(canvas, 0.7225, [return_gap_note(summary['twr'], summary['irr']), buy_day_note(summary['commodity_buy_days'], currency)])
+
+    series=summary['series']
+    draw_value_chart(fig, series, (0.11, 0.425, 0.83, 0.23))
+    benchmark=summary['benchmark']
+    draw_profit_chart(fig, series, benchmark['profit'] if benchmark is not None else None,
+                      t('summary.same_contributions', benchmark_name=benchmark_name), (0.11, 0.085, 0.83, 0.265), t('common.portfolio'))
+    return fig
+
+
+def _portfolio_row(name: str, summary: dict, total_value: float) -> list:
+    """One row of the total page's table: a portfolio's (or the total's) figures from its summary dictionary."""
+    return [name[:24], fmt_number(summary['current_value']),
+            fmt_pct(summary['current_value']/total_value*100.0, 1) if total_value else DASH,
+            fmt_number(summary['currently_invested']), money_cell(summary['revenue']), pct_cell(summary['revenue_on_capital'], 1),
+            pct_cell(summary['twr']), pct_cell(summary['irr']), fmt_pct(summary['max_drawdown'], 2)]
+
+
+def page_total(total: dict, summaries: dict, title: str) -> plt.Figure:
+    """The first page of a report of several portfolios: the summary cards of the total, a table with a row per
+    portfolio, and the value and profit charts of the total (the profit chart with each portfolio's line)."""
+    fig, canvas=new_page(f"{title} · {t('total.all_portfolios')}")
+    currency=total['currency']
+    edge_text(canvas, MARGIN, 0.925, t('summary.as_of_period_days_report', end=total['end'], start=total['start'], days=total['days'], currency=currency),
+              fontsize=8.5, color=MUTED, va='center')
+    draw_summary_cards(canvas, total)
+
+    heading(canvas, 0.705, t('total.portfolios'))
+    rows=[_portfolio_row(name, item, total['current_value']) for name, item in summaries.items()]
+    rows.append(_portfolio_row(t('common.total'), total, total['current_value']))
+    headers=[t('common.portfolio'), t('common.value', currency=currency), t('common.share'), t('common.cost'), t('common.profit_2'),
+             t('common.profit_capital'), 'TWR', 'IRR', t('common.max_drawdown')]
+    bottom=draw_table(canvas, 0.69, headers, rows, [0.20, 0.13, 0.08, 0.12, 0.12, 0.09, 0.08, 0.08, 0.10], ['left']+['right']*8, font_size=7.5)
+    edge_text(canvas, MARGIN, bottom-0.014, t('total.summed_note'), fontsize=6.8, color=MUTED, va='center')
+
+    # The two charts share what is left of the page below the table.
+    low=0.06
+    height=max((bottom-0.06-low-0.05)/2, 0.05)
+    series=total['series']
+    draw_value_chart(fig, series, (0.11, low+height+0.05, 0.83, height))
+    benchmark=total['benchmark']
+    draw_profit_chart(fig, series, benchmark['profit'] if benchmark is not None else None, t('total.benchmarks_same_contributions'),
+                      (0.11, low, 0.83, height), t('common.total'), total['profit_by_portfolio'])
     return fig
 
 
@@ -908,7 +988,7 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
         bench_irr=fmt_pct(float(benchmark['irr'].iloc[-1]), 2, True)
         bench_profit=fmt_money(float(benchmark['profit'].iloc[-1]), currency, 0, True)
         line+=t('performance.twr_irr_profit', benchmark_name=benchmark_name, bench_twr=bench_twr, bench_irr=bench_irr, bench_profit=bench_profit)
-    canvas.text(MARGIN, 0.925, line, fontsize=7.6, color=MUTED, va='center')
+    edge_text(canvas, MARGIN, 0.925, line, fontsize=7.6, color=MUTED, va='center')
 
     ax=add_axes(fig, 0.11, 0.715, 0.83, 0.17)
     style_axes(ax, t('performance.cumulative_return'))
@@ -1422,6 +1502,139 @@ def part_correlations(parts: list) -> pd.DataFrame:
         mask=(held & held.shift(1, fill_value=False)).reindex(returns.index, fill_value=False)
         columns[item['name']]=returns.where(mask)
     return pd.DataFrame(columns).corr(min_periods=MIN_WEEKS_FOR_CORRELATION)
+
+
+# --------------------------------------------------------------------------------------------
+# A report of several portfolios: validation and the total
+# --------------------------------------------------------------------------------------------
+
+def _normalized_directory(directory) -> str:
+    return os.path.normcase(os.path.abspath(str(directory)))
+
+
+def portfolio_entries(portfolios: dict, benchmark=None, benchmark_name='Benchmark') -> list:
+    """Checks the arguments of a report of several portfolios and returns one (name, portfolio, benchmark,
+    benchmark_name) per portfolio, in the order given. portfolios: {name: Portfolio}; benchmark: {name: Benchmark}
+    for the portfolios that have one; benchmark_name: one label for all of them or {name: label}. ValueError for
+    something that is not a non-empty dictionary of named Portfolios, for portfolios with different report currencies
+    (the total would add up different units), for a directory in two portfolios (the total would count it twice)
+    and for a benchmark or label given for a name that is not a portfolio."""
+    if not isinstance(portfolios, dict) or not portfolios:
+        raise ValueError("Portfele muszą być niepustym słownikiem {nazwa: Portfolio}.")
+    for name, item in portfolios.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Nazwa portfela musi być niepustym tekstem, otrzymano: {name!r}.")
+        if not isinstance(item, Portfolio):
+            raise ValueError(f"Portfel {name!r} nie jest obiektem Portfolio.")
+
+    currencies={item.currency_to.upper() for item in portfolios.values()}
+    if len(currencies)>1:
+        raise ValueError(f"Portfele mają różne waluty raportu ({', '.join(sorted(currencies))}) - suma wymaga jednej waluty (currency_to).")
+
+    owners=dict()
+    for name, item in portfolios.items():
+        for directory in item.sources_by_directory:
+            key=_normalized_directory(directory)
+            if key in owners:
+                raise ValueError(f"Katalog {directory!r} jest w portfelach {owners[key]!r} i {name!r} - suma policzyłaby go dwa razy.")
+            owners[key]=name
+
+    benchmarks=benchmark if benchmark is not None else dict()
+    if not isinstance(benchmarks, dict):
+        raise ValueError("W raporcie z wieloma portfelami benchmark podaje się jako słownik {nazwa portfela: Benchmark}.")
+    labels=benchmark_name if isinstance(benchmark_name, dict) else dict.fromkeys(portfolios, benchmark_name)
+    unknown=[name for name in (*benchmarks, *labels) if name not in portfolios]
+    if unknown:
+        raise ValueError(f"Benchmark albo jego nazwa podane dla nieznanego portfela: {', '.join(map(repr, unknown))} "
+                         f"(portfele: {', '.join(map(repr, portfolios))}).")
+    return [(name, item, benchmarks.get(name), labels.get(name, 'Benchmark')) for name, item in portfolios.items()]
+
+
+def _summed(frames: list, column: str, index: pd.Index) -> pd.Series:
+    """The Decimal column summed over the portfolios' frames on `index`: before a portfolio's first day it holds
+    nothing (0), after its last day its last value carries on."""
+    total=pd.Series(Decimal('0'), index=index, dtype=object)
+    for frame in frames:
+        if column in frame.columns:
+            total=total+frame[column].reindex(index).ffill().fillna(Decimal('0'))
+    return total
+
+
+def _irr_series(money_invested: pd.Series, profit: pd.Series) -> pd.Series:
+    """The cumulative IRR (%) of a Money_invested/Profit pair, computed as Portfolio does it, from the day before the
+    first activity; the days before it are 0."""
+    active=np.flatnonzero(((money_invested.astype(float)!=0) | (profit.astype(float)!=0)).to_numpy())
+    first=max(int(active[0])-1, 0) if len(active) else 0
+    irr=_PartIrr(pd.DataFrame({Portfolio.MONEY_INVESTED_COLUMN: money_invested.iloc[first:], Portfolio.PROFIT_COLUMN: profit.iloc[first:]}))
+    irr.calculate_irr()
+    # Only the days before `first` are filled (0); a day the solver could not solve stays NaN, as in Portfolio.
+    return irr.data[Portfolio.IRR_COLUMN].reindex(money_invested.index, fill_value=0.0).astype(float)
+
+
+def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=None) -> dict:
+    """The total of several portfolios, in the shape of compute_summary's dictionary (what the summary cards and the
+    goal tracker read). portfolios/summaries: {name: Portfolio} / {name: compute_summary(...)}. The amounts are the
+    sums of the portfolios', the series are the sums of their daily series, and TWR and IRR are computed from those
+    sums - exactly what one Portfolio holding all the directories would give. The benchmark (the sum of the
+    portfolios' benchmark profits) is there only when every portfolio has one."""
+    frames=[item.data for item in portfolios.values()]
+    index=frames[0].index
+    for frame in frames[1:]:
+        index=index.union(frame.index)
+
+    money_invested=_summed(frames, Portfolio.MONEY_INVESTED_COLUMN, index)
+    profit=_summed(frames, Portfolio.PROFIT_COLUMN, index)
+    invested=money_invested.astype(float)
+    value=invested+_summed(frames, Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN, index).astype(float)
+    unrealized_plus_dividends=_summed(frames, Portfolio.PROFIT_WITHOUT_REALIZED_COLUMN, index).astype(float)
+    twr=twr_percent(invested, value, profit)
+    irr=_irr_series(money_invested, profit)
+    drawdown=drawdown_series(twr)
+    monthly=monthly_returns(twr)
+    profit=profit.astype(float)
+
+    rows=list(summaries.values())
+    start=min(row['start'] for row in rows)
+    end=max(row['end'] for row in rows)
+    days=(end-start).days
+    capital=sum(row['capital_invested'] for row in rows)
+    revenue=sum(row['revenue'] for row in rows)
+    current_value=sum(row['current_value'] for row in rows)
+    dividends=sum(row['dividends'] for row in rows)
+    asset_type_values=dict()
+    for row in rows:
+        for label, amount in row['asset_type_values'].items():
+            asset_type_values[label]=asset_type_values.get(label, 0.0)+amount
+
+    benchmark=None
+    if benchmarks and all(name in benchmarks for name in portfolios):
+        benchmark=dict(profit=sum(_reindexed(item.data[item.PROFIT_COLUMN], index) for item in benchmarks.values()))
+
+    return dict(
+        currency=rows[0]['currency'],
+        start=start, end=end, days=days,
+        current_value=current_value,
+        currently_invested=sum(row['currently_invested'] for row in rows),
+        lifetime_invested=sum(row['lifetime_invested'] for row in rows),
+        capital_invested=capital,
+        revenue=revenue,
+        revenue_on_capital=revenue/capital*100.0 if capital else 0.0,
+        realized=sum(row['realized'] for row in rows), unrealized=sum(row['unrealized'] for row in rows), dividends=dividends,
+        twr=float(twr.iloc[-1]), twr_annual=_annualized(float(twr.iloc[-1]), days),
+        irr=float(irr.iloc[-1]), irr_annual=_annualized(float(irr.iloc[-1]), days),
+        max_drawdown=float(drawdown.min()), max_drawdown_date=drawdown.idxmin(), current_drawdown=float(drawdown.iloc[-1]),
+        best_month=(monthly.idxmax(), float(monthly.max())),
+        worst_month=(monthly.idxmin(), float(monthly.min())),
+        weighted_ter=sum(row['ter_cost_per_year'] for row in rows)/current_value*100.0 if current_value else 0.0,
+        ter_cost_per_year=sum(row['ter_cost_per_year'] for row in rows),
+        series=dict(value=value, money_invested=invested, profit=profit, twr=twr, irr=irr, drawdown=drawdown,
+                    dividends=_summed(frames, Portfolio.DIVIDEND_COLUMN, index).astype(float),
+                    realized=profit-unrealized_plus_dividends, unrealized_with_dividends=unrealized_plus_dividends),
+        monthly_return=monthly,
+        asset_type_values=asset_type_values,
+        profit_by_portfolio={name: _reindexed(row['series']['profit'], index) for name, row in summaries.items()},
+        benchmark=benchmark,
+    )
 
 
 # Operations in transactions are codes (not texts), so that the report logic does not depend on the language;
@@ -2261,13 +2474,21 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
     return figures
 
 
-def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', benchmark=None, benchmark_name: str='Benchmark', title: str=None,
+def build_report(portfolio, output_path: str='portfolio_report.pdf', benchmark=None, benchmark_name='Benchmark', title: str=None,
                  detail: str=DETAIL_SIMPLE, risk_free: float=0.0, price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
                  goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, language: str=DEFAULT_LANGUAGE) -> str:
     """Builds a PDF report for a constructed Portfolio and writes it to output_path (returns the path).
 
     benchmark: an optional Benchmark from Portfolio.simulate_benchmark(...) - it is overlaid on the
     profit and return charts and adds a column to the yearly table. benchmark_name is its label.
+
+    Several portfolios in one report: pass `portfolio` as a dictionary {name: Portfolio}. The first page is the
+    total of all of them (cards, a table with a row per portfolio, value and profit charts), then each portfolio
+    follows with its own pages, named in their title bars - kept separate, with their own benchmark. `benchmark` is then
+    {name: Benchmark} for the portfolios that have one (the total page shows a benchmark line only when every
+    portfolio has one) and `benchmark_name` is one label for all or {name: label}. The portfolios must have the
+    same currency_to and no directory in common (ValueError otherwise). With detail='advanced' the goal tracker
+    is a page of the total, not of each portfolio.
 
     detail: 'simple' (default) or 'advanced' - a much more detailed report.
     The remaining arguments apply only to the 'advanced' version: risk_free is the risk-free rate
@@ -2284,19 +2505,9 @@ def build_report(portfolio: Portfolio, output_path: str='portfolio_report.pdf', 
                              cache_dir, force_refresh, goal, goal_currency)
 
 
-def _build_report(portfolio: Portfolio, output_path: str, benchmark, benchmark_name: str, title: str, detail: str, risk_free: float,
-                  price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> str:
-    """The actual report construction. Called by build_report inside using_language: axis texts are
-    computed only when a page is saved, so the whole write must happen in the same language context."""
-    if title is None:
-        title=t('common.investment_portfolio_report')
-    if detail not in DETAIL_LEVELS:
-        raise ValueError(f"Nieznany poziom szczegółowości {detail!r} (dozwolone: {', '.join(DETAIL_LEVELS)}).")
-    summary=compute_summary(portfolio, benchmark)
-
-    # All the pages are created before saving (the "x / y" numbering), and the advanced report has more
-    # of them than the threshold above which matplotlib warns about open figures.
-    plt.rcParams['figure.max_open_warning']=0
+def _portfolio_pages(portfolio: Portfolio, summary: dict, benchmark_name: str, title: str, detail: str, risk_free: float,
+                     price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> list:
+    """The pages (matplotlib figures) of one portfolio's report, from compute_summary's dictionary."""
     figures=[page_summary(summary, title, benchmark_name), page_structure(summary, portfolio)]
     positions=summary['positions']
     chunks=[positions[i:i+POSITIONS_PER_PAGE] for i in range(0, len(positions), POSITIONS_PER_PAGE)] or [[]]
@@ -2308,6 +2519,51 @@ def _build_report(portfolio: Portfolio, output_path: str, benchmark, benchmark_n
         figures+=build_advanced_pages(portfolio, summary, benchmark_name, risk_free=risk_free,
                                       price_charts=price_charts, cache_dir=cache_dir, force_refresh=force_refresh,
                                       goal=goal, goal_currency=goal_currency)
+    return figures
+
+
+def _multi_portfolio_pages(portfolios: dict, benchmark, benchmark_name, title: str, detail: str, risk_free: float,
+                           price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> list:
+    """The pages of a report of several portfolios: the total, the goal tracker of the total (advanced), then each
+    portfolio's own pages with its name in their titles."""
+    entries=portfolio_entries(portfolios, benchmark, benchmark_name)
+    summaries={name: compute_summary(item, bench) for name, item, bench, _ in entries}
+    total=compute_total_summary(portfolios, summaries, {name: bench for name, _, bench, _ in entries if bench is not None})
+
+    figures=[page_total(total, summaries, title)]
+    if detail==DETAIL_ADVANCED and goal:
+        try:
+            figures.append(page_goal(total, goal, goal_currency, cache_dir, force_refresh))
+        except Exception as error:
+            print(f"Uwaga: pominięto stronę z licznikiem celu ({error}).", file=sys.stderr)
+    for name, item, bench, label in entries:
+        with using_section(name):
+            figures+=_portfolio_pages(item, summaries[name], label, t('total.summary'), detail, risk_free,
+                                      price_charts, cache_dir, force_refresh, None, goal_currency)
+    return figures
+
+
+def _build_report(portfolio, output_path: str, benchmark, benchmark_name, title: str, detail: str, risk_free: float,
+                  price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> str:
+    """The actual report construction. Called by build_report inside using_language: axis texts are
+    computed only when a page is saved, so the whole write must happen in the same language context."""
+    if title is None:
+        title=t('common.investment_portfolio_report')
+    if detail not in DETAIL_LEVELS:
+        raise ValueError(f"Nieznany poziom szczegółowości {detail!r} (dozwolone: {', '.join(DETAIL_LEVELS)}).")
+
+    # All the pages are created before saving (the "x / y" numbering), and the advanced report has more
+    # of them than the threshold above which matplotlib warns about open figures.
+    plt.rcParams['figure.max_open_warning']=0
+    if isinstance(portfolio, dict):
+        figures=_multi_portfolio_pages(portfolio, benchmark, benchmark_name, title, detail, risk_free,
+                                       price_charts, cache_dir, force_refresh, goal, goal_currency)
+    else:
+        if isinstance(benchmark, dict) or isinstance(benchmark_name, dict):
+            raise ValueError("Benchmark i jego nazwa w słowniku {nazwa portfela: ...} dotyczą raportu z wieloma portfelami - dla jednego portfela podaj sam Benchmark i tekst.")
+        summary=compute_summary(portfolio, benchmark)
+        figures=_portfolio_pages(portfolio, summary, benchmark_name, title, detail, risk_free,
+                                 price_charts, cache_dir, force_refresh, goal, goal_currency)
 
     generated=datetime.now().strftime('%Y-%m-%d %H:%M')
     for number, fig in enumerate(figures, start=1):
@@ -2328,9 +2584,15 @@ def _build_report(portfolio: Portfolio, output_path: str, benchmark, benchmark_n
 
 def parse_args(argv=None) -> argparse.Namespace:
     parser=argparse.ArgumentParser(description='Generuje raport PDF z portfela inwestycyjnego.')
-    parser.add_argument('--source', action='append', required=True, metavar='CZĘŚĆ=KATALOG=TYP',
+    parser.add_argument('--source', action='append', metavar='CZĘŚĆ=KATALOG=TYP',
                         help=f"część (nazwana grupa katalogów), katalog z plikami CSV i jego typ ({', '.join(sorted(Portfolio.VALID_SOURCE_TYPES))}); "
-                             "można powtarzać, katalogi o tej samej części trafiają do jednej grupy; samo KATALOG=TYP nazywa część wg ostatniego folderu")
+                             "można powtarzać, katalogi o tej samej części trafiają do jednej grupy; samo KATALOG=TYP nazywa część wg ostatniego folderu. "
+                             "Raport jednego portfela - albo --source, albo --portfolio")
+    parser.add_argument('--portfolio', action='append', metavar='NAZWA=PLIK.json',
+                        help="osobny portfel w raporcie z wieloma portfelami (można powtarzać; pierwsza strona to suma wszystkich, potem każdy osobno): "
+                             f"plik JSON z kluczami {', '.join(PORTFOLIO_CONFIG_KEYS)} - wymagany tylko sources ({{część: {{katalog: typ}}}}), "
+                             "reszta (pliki tickers/ter/…, benchmark) zastępuje dla tego portfela opcje --tickers/--ter/…/--benchmark; "
+                             "waluta (--currency) jest wspólna, portfele nie mogą mieć wspólnego katalogu")
     parser.add_argument('--tickers', help='JSON {ISIN: ticker yfinance} - wymagany dla źródła typu stock')
     parser.add_argument('--ter', help='JSON {ISIN: TER %% rocznie} (opcjonalnie)')
     parser.add_argument('--commodity-tickers', help='JSON z dodatkowymi symbolami surowców (opcjonalnie)')
@@ -2377,24 +2639,65 @@ def parse_sources(entries: list) -> dict:
     return sources
 
 
+def parse_portfolio_entry(entry: str) -> tuple:
+    """A --portfolio entry NAME=FILE.json -> (name, its configuration dictionary). The name is the text before the
+    first '=', the file is the rest; the file is a JSON object with the keys of PORTFOLIO_CONFIG_KEYS, of which only
+    `sources` ({part: {directory: type}}) is required. ValueError for a bad entry, unreadable or invalid file,
+    an unknown key or a missing `sources`."""
+    name, separator, path=entry.partition('=')
+    if not separator or not name.strip() or not path:
+        raise ValueError(f"--portfolio oczekuje formatu NAZWA=PLIK.json, otrzymano: {entry!r}")
+    try:
+        with open(path, encoding='utf-8') as handle:
+            config=json.load(handle)
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Nie można wczytać pliku portfela {path!r}: {error}") from error
+    if not isinstance(config, dict):
+        raise ValueError(f"Plik portfela {path!r} powinien zawierać obiekt JSON.")
+    unknown=sorted(set(config)-set(PORTFOLIO_CONFIG_KEYS))
+    if unknown:
+        raise ValueError(f"Plik portfela {path!r}: nieznane klucze {', '.join(unknown)} (dozwolone: {', '.join(PORTFOLIO_CONFIG_KEYS)}).")
+    if 'sources' not in config:
+        raise ValueError(f"Plik portfela {path!r}: brakuje klucza 'sources'.")
+    return name, config
+
+
 def main(argv=None) -> int:
     args=parse_args(argv)
+    if bool(args.source)==bool(args.portfolio):
+        sys.exit("Podaj albo --source (jeden portfel), albo --portfolio (kilka portfeli), nie oba naraz.")
     try:
-        sources=parse_sources(args.source)
+        if args.portfolio:
+            configs=dict()
+            for entry in args.portfolio:
+                name, config=parse_portfolio_entry(entry)
+                if name in configs:
+                    raise ValueError(f"Portfel {name!r} podano dwa razy.")
+                configs[name]=config
+        else:
+            configs={'': dict(sources=parse_sources(args.source))}
     except ValueError as error:
         sys.exit(str(error))
 
-    portfolio=Portfolio(sources, tickers_json=args.tickers, currency_to=args.currency, cache_dir=args.cache_dir,
-                        force_refresh=args.force_refresh, commodity_tickers_json=args.commodity_tickers,
-                        crypto_tickers_json=args.crypto_tickers, ter_json=args.ter)
-    benchmark=None
-    if args.benchmark:
-        benchmark=portfolio.simulate_benchmark(args.benchmark, asset_type=args.benchmark_type, cache_dir=args.cache_dir)
+    portfolios, benchmarks, benchmark_names=dict(), dict(), dict()
+    for name, config in configs.items():
+        portfolio=Portfolio(config['sources'], tickers_json=config.get('tickers', args.tickers), currency_to=args.currency,
+                            cache_dir=args.cache_dir, force_refresh=args.force_refresh,
+                            commodity_tickers_json=config.get('commodity_tickers', args.commodity_tickers),
+                            crypto_tickers_json=config.get('crypto_tickers', args.crypto_tickers), ter_json=config.get('ter', args.ter))
+        symbol=config.get('benchmark', args.benchmark)
+        if symbol:
+            benchmarks[name]=portfolio.simulate_benchmark(symbol, asset_type=config.get('benchmark_type', args.benchmark_type), cache_dir=args.cache_dir)
+            benchmark_names[name]=symbol
+        portfolios[name]=portfolio
 
-    path=build_report(portfolio, args.output, benchmark=benchmark, benchmark_name=args.benchmark or 'Benchmark', title=args.title,
-                      detail=args.detail, risk_free=args.risk_free, price_charts=not args.no_price_charts,
-                      cache_dir=args.cache_dir, force_refresh=args.force_refresh,
-                      goal=args.goal, goal_currency=args.goal_currency, language=args.language)
+    if args.portfolio:
+        report=dict(portfolio=portfolios, benchmark=benchmarks, benchmark_name=benchmark_names)
+    else:
+        report=dict(portfolio=portfolios[''], benchmark=benchmarks.get(''), benchmark_name=benchmark_names.get('', 'Benchmark'))
+    path=build_report(output_path=args.output, title=args.title, detail=args.detail, risk_free=args.risk_free,
+                      price_charts=not args.no_price_charts, cache_dir=args.cache_dir, force_refresh=args.force_refresh,
+                      goal=args.goal, goal_currency=args.goal_currency, language=args.language, **report)
     print(f"Zapisano raport: {Path(path).resolve()}")
     return 0
 

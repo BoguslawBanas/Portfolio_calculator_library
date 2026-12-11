@@ -72,6 +72,13 @@
     "commodities_on_purchase_days_the": "Commodities: on purchase days the result is {loss} ({share} of the amount paid), mostly because of the dealer's margin. This loss lowers TWR and may deepen the maximum drawdown.",
     "note_only_days_of_history": "Note: only {days} days of history. Volatility, Sharpe, Sortino and similar measures are not very reliable over such a short period."
   },
+  "total": {
+    "summary": "Summary",
+    "all_portfolios": "All portfolios",
+    "portfolios": "Portfolios",
+    "benchmarks_same_contributions": "Benchmarks (same contributions)",
+    "summed_note": "Totals are the sum of the portfolios listed above; each portfolio is described separately on the following pages, with its own benchmark."
+  },
   "summary": {
     "as_of_period_days_report": "As of {end:%Y-%m-%d}   ·   period {start:%Y-%m-%d} – {end:%Y-%m-%d} ({days} days)   ·   report currency: {currency}",
     "since_inception_unaffected_by_contributions": "since inception, unaffected by contributions",

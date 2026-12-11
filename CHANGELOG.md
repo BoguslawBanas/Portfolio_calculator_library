@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [0.6.2] - 2026-12-11
+
+### Added
+- `generate_report.py`: a report of several portfolios. `build_report` accepts `{name: Portfolio}`
+  instead of one `Portfolio`: the first page is the total of all of them (cards, a table with a row
+  per portfolio, value and profit charts), then each portfolio follows with its own pages, named in
+  their title bars, each with its own benchmark (`benchmark={name: Benchmark}`,
+  `benchmark_name` one label or `{name: label}`). The total is computed from the sum of the
+  portfolios' daily series, so it equals one `Portfolio` over the same directories; the portfolios
+  must share `currency_to` and have no directory in common (`ValueError`). The advanced report's
+  goal tracker is one page of the total. A single `Portfolio` is reported as before.
+- `generate_report.py --portfolio NAME=FILE.json` (repeatable): the same from the command line;
+  the JSON holds the portfolio's `sources` and optionally its own `tickers`, `ter`,
+  `commodity_tickers`, `crypto_tickers`, `benchmark` and `benchmark_type`. Alternative to `--source`.
+- Five new report texts (`total` section) in every language file.
+
+### Changed
+- `generate_report.py`: the one-line subtitles of the summary and performance pages shrink to fit
+  the page like the other notes (a long German "best month" line ran past the margin).
+- `Stock` asks yfinance for each ticker's native currency once, in parallel on the thread pool,
+  instead of twice (once sequentially in the FX pre-warm, again when fetching the ticker). Results
+  are unchanged; it saves one request per ticker.
+- `Stock` keeps each ticker's native currency in the disk cache when `cache_dir` is set (key tag
+  `ticker_currency-v1`, valid for the day written, `force_refresh` honoured), so a warm cache needs
+  no yfinance `.info` request for it. A missing currency is never cached.
+
+### Fixed
+- `python generate_report.py` no longer fails with `ModuleNotFoundError: Portfolio_calculator_library`:
+  the script now puts the *parent* of the repo folder on `sys.path` (it used to add the repo folder
+  itself), so it runs from any directory without setting `PYTHONPATH`.
+- README: the tests badge pointed at another GitHub account, the project structure and tests lists
+  were incomplete, and the installation text referred to an example script that does not exist.
+
 ## [0.6.1] - 2026-12-09
 
 ### Added

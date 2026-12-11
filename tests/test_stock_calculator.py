@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from Portfolio_calculator_library import Stock
+from Portfolio_calculator_library import PriceSource, Stock
 
 
 def build_stock(make_source_dir, make_tickers_json, csv_files, tickers, currency_to='usd', **kwargs):
@@ -282,6 +282,72 @@ def test_currency_cache_deduplicates_the_fx_fetch_across_tickers_sharing_a_curre
     mock_yfinance.call_log=list()
     Stock(stock_dir, tickers_json, 'usd', currency_cache=dict())
     assert mock_yfinance.call_log.count('EURUSD=X')==1
+
+
+@pytest.mark.parametrize('currency_cache', [None, dict()])
+def test_each_tickers_native_currency_is_looked_up_once(make_source_dir, make_tickers_json, currency_lookups, currency_cache):
+    # The FX pre-warm (only with a currency_cache) and the per-ticker fetch both need the
+    # ticker's currency; each used to ask yfinance separately - two requests per ticker.
+    stock=two_ticker_stock(make_source_dir, make_tickers_json, currency_cache=currency_cache)
+    assert sorted(currency_lookups)==['FAKEEUR', 'FAKEUSD']
+    assert stock.currency_by_ticker=={'FAKEEUR': 'eur', 'FAKEUSD': 'usd'}
+
+
+@pytest.fixture
+def currency_lookups(monkeypatch):
+    """The tickers PriceSource.fetch_currency was asked about, in call order."""
+    asked=list()
+    original=PriceSource.fetch_currency
+
+    def counting(ticker, *args, **kwargs):
+        asked.append(ticker)
+        return original(ticker, *args, **kwargs)
+
+    monkeypatch.setattr(PriceSource, 'fetch_currency', staticmethod(counting))
+    return asked
+
+
+def two_ticker_stock(make_source_dir, make_tickers_json, **kwargs):
+    return build_stock(
+        make_source_dir, make_tickers_json,
+        {'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                    "2024-01-15,DE0000000001,5,100.0,0.0\n"
+                    "2024-01-20,US0000000002,2,200.0,0.0\n"},
+        {"DE0000000001": "FAKEEUR", "US0000000002": "FAKEUSD"},
+        **kwargs,
+    )
+
+
+def test_native_currency_lookup_is_served_from_the_disk_cache_on_a_second_run(make_source_dir, make_tickers_json, cache_dir, currency_lookups):
+    first=two_ticker_stock(make_source_dir, make_tickers_json, cache_dir=cache_dir)
+    assert sorted(currency_lookups)==['FAKEEUR', 'FAKEUSD']
+
+    currency_lookups.clear()
+    second=two_ticker_stock(make_source_dir, make_tickers_json, cache_dir=cache_dir)
+    assert currency_lookups==[]
+    assert second.currency_by_ticker==first.currency_by_ticker=={'FAKEEUR': 'eur', 'FAKEUSD': 'usd'}
+
+
+def test_force_refresh_asks_for_the_native_currency_again(make_source_dir, make_tickers_json, cache_dir, currency_lookups):
+    two_ticker_stock(make_source_dir, make_tickers_json, cache_dir=cache_dir)
+    currency_lookups.clear()
+    two_ticker_stock(make_source_dir, make_tickers_json, cache_dir=cache_dir, force_refresh=True)
+    assert sorted(currency_lookups)==['FAKEEUR', 'FAKEUSD']
+
+
+def test_native_currency_lookup_is_not_cached_without_a_cache_dir(make_source_dir, make_tickers_json, currency_lookups):
+    two_ticker_stock(make_source_dir, make_tickers_json)
+    two_ticker_stock(make_source_dir, make_tickers_json)
+    assert len(currency_lookups)==4
+
+
+def test_a_missing_native_currency_is_not_cached(cache_dir, monkeypatch):
+    asked=list()
+    monkeypatch.setattr(PriceSource, 'fetch_currency', staticmethod(lambda ticker, *args, **kwargs: asked.append(ticker)))  # returns None
+    df=pd.DataFrame({'isin': ['FAKEUSD']})
+    assert Stock.ticker_currency(df, 'isin', cache_dir) is None
+    assert Stock.ticker_currency(df, 'isin', cache_dir) is None
+    assert asked==['FAKEUSD', 'FAKEUSD']
 
 
 def test_currency_cache_dedup_holds_even_when_the_later_dated_ticker_is_listed_first(make_source_dir, make_tickers_json, mock_yfinance):

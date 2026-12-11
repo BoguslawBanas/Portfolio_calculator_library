@@ -72,6 +72,13 @@
     "commodities_on_purchase_days_the": "Rohstoffe: An Kauftagen beträgt das Ergebnis {loss} ({share} des gezahlten Betrags), vor allem wegen der Händlermarge. Dieser Verlust senkt die TWR und kann den maximalen Drawdown vergrößern.",
     "note_only_days_of_history": "Hinweis: nur {days} Tage Historie. Volatilität, Sharpe, Sortino und ähnliche Kennzahlen sind über einen so kurzen Zeitraum wenig aussagekräftig."
   },
+  "total": {
+    "summary": "Zusammenfassung",
+    "all_portfolios": "Alle Portfolios",
+    "portfolios": "Portfolios",
+    "benchmarks_same_contributions": "Benchmarks (gleiche Einzahlungen)",
+    "summed_note": "Die Summen ergeben sich aus den oben aufgeführten Portfolios; jedes Portfolio wird auf den folgenden Seiten einzeln mit seinem eigenen Benchmark beschrieben."
+  },
   "summary": {
     "as_of_period_days_report": "Stand {end:%Y-%m-%d}   ·   Zeitraum {start:%Y-%m-%d} – {end:%Y-%m-%d} ({days} Tage)   ·   Berichtswährung: {currency}",
     "since_inception_unaffected_by_contributions": "seit Beginn, unabhängig von Einzahlungen",
