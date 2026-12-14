@@ -2471,7 +2471,7 @@ def page_methodology(risk_free: float) -> plt.Figure:
 
 def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: str='Benchmark', risk_free: float=0.0,
                          price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
-                         goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY) -> list:
+                         goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, methodology: bool=True) -> list:
     """List of the additional pages (matplotlib figures) for the advanced report. summary is the
     result of generate_report.compute_summary."""
     parts=build_part_summaries(portfolio, risk_free)
@@ -2497,7 +2497,8 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
         figures+=pages_prices(portfolio, summary, cache_dir, force_refresh)
     figures.append(page_income_detail(summary, portfolio, parts, transactions))
     figures+=pages_transactions(transactions)
-    figures.append(page_methodology(risk_free))
+    if methodology:
+        figures.append(page_methodology(risk_free))
     return figures
 
 
@@ -2533,7 +2534,8 @@ def build_report(portfolio, output_path: str='portfolio_report.pdf', benchmark=N
 
 
 def _portfolio_pages(portfolio: Portfolio, summary: dict, benchmark_name: str, title: str, detail: str, risk_free: float,
-                     price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> list:
+                     price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str,
+                     methodology: bool=True) -> list:
     """The pages (matplotlib figures) of one portfolio's report, from compute_summary's dictionary."""
     figures=[page_summary(summary, title, benchmark_name), page_structure(summary, portfolio)]
     positions=summary['positions']
@@ -2545,14 +2547,14 @@ def _portfolio_pages(portfolio: Portfolio, summary: dict, benchmark_name: str, t
     if detail==DETAIL_ADVANCED:
         figures+=build_advanced_pages(portfolio, summary, benchmark_name, risk_free=risk_free,
                                       price_charts=price_charts, cache_dir=cache_dir, force_refresh=force_refresh,
-                                      goal=goal, goal_currency=goal_currency)
+                                      goal=goal, goal_currency=goal_currency, methodology=methodology)
     return figures
 
 
 def _multi_portfolio_pages(portfolios: dict, benchmark, benchmark_name, title: str, detail: str, risk_free: float,
                            price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> list:
     """The pages of a report of several portfolios: the total, the goal tracker of the total (advanced), then each
-    portfolio's own pages with its name in their titles."""
+    portfolio's own pages with its name in their titles, then the methodology once (advanced)."""
     entries=portfolio_entries(portfolios, benchmark, benchmark_name)
     summaries={name: compute_summary(item, bench) for name, item, bench, _ in entries}
     total=compute_total_summary(portfolios, summaries, {name: bench for name, _, bench, _ in entries if bench is not None})
@@ -2566,7 +2568,10 @@ def _multi_portfolio_pages(portfolios: dict, benchmark, benchmark_name, title: s
     for name, item, bench, label in entries:
         with using_section(name):
             figures+=_portfolio_pages(item, summaries[name], label, t('total.summary'), detail, risk_free,
-                                      price_charts, cache_dir, force_refresh, None, goal_currency)
+                                      price_charts, cache_dir, force_refresh, None, goal_currency, methodology=False)
+    # The same for every portfolio, so it closes the whole report (outside any section: no name in its title).
+    if detail==DETAIL_ADVANCED:
+        figures.append(page_methodology(risk_free))
     return figures
 
 

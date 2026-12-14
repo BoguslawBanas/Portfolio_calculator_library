@@ -8,6 +8,10 @@ or file layout.
 
 ## [Unreleased]
 
+### Changed
+- `generate_report.py`: in an advanced report of several portfolios, "Methodology and glossary" is
+  one page at the end of the report instead of one in each portfolio's section.
+
 ### Added
 - `generate_report.py`: the advanced report's "Performance by period" page has a quarterly profit
   chart in the report currency, under the quarterly TWR chart (with the benchmark's bars when one
