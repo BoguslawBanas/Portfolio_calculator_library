@@ -904,21 +904,24 @@ def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
     open_positions=sorted((row for row in summary['positions'] if row['value']>0), key=lambda row: row['value'], reverse=True)
     closed_count=len(summary['positions'])-len(open_positions)
     top_currency=max(by_currency.items(), key=lambda pair: pair[1]) if by_currency else None
-    total=summary['current_value']
+    # Shares of what the currency chart shows: bank accounts have no currency and are in neither.
+    currency_total=sum(by_currency.values())
+    currency_key='structure.quote_currency' if summary['current_value']-currency_total<0.01 else 'structure.quote_currency_without_bank'
     cards=[
         (t('structure.open_positions'), str(len(open_positions)), t('structure.closed_redeemed', closed_count=closed_count)),
         (t('structure.largest_position'), fmt_pct(open_positions[0]['share'], 1) if open_positions else '–',
          open_positions[0]['key'] if open_positions else t('structure.no_open_positions')),
         (t('structure.three_largest_positions'), fmt_pct(sum(row['share'] for row in open_positions[:3]), 1) if open_positions else '–',
          t('structure.share_of_current_value')),
-        (t('structure.largest_currency'), fmt_pct(top_currency[1]/total*100.0, 1) if top_currency and total else '–',
-         t('structure.quote_currency', top_currency=top_currency[0]) if top_currency else t('structure.no_data_2')),
+        (t('structure.largest_currency'), fmt_pct(top_currency[1]/currency_total*100.0, 1) if top_currency and currency_total else '–',
+         t(currency_key, top_currency=top_currency[0]) if top_currency else t('structure.no_data_2')),
     ]
     gap=0.014
     card_width=(CONTENT_WIDTH-3*gap)/4
-    canvas.text(MARGIN, 0.205, t('structure.concentration'), fontsize=9.5, fontweight='bold', color=INK, va='center')
+    # Low enough to stay clear of a full legend (7 entries) under the instrument chart.
+    canvas.text(MARGIN, 0.168, t('structure.concentration'), fontsize=9.5, fontweight='bold', color=INK, va='center')
     for number, (label, value, sub) in enumerate(cards):
-        draw_card(canvas, MARGIN+number*(card_width+gap), 0.095, card_width, 0.08, label, value, sub)
+        draw_card(canvas, MARGIN+number*(card_width+gap), 0.06, card_width, 0.08, label, value, sub)
     return fig
 
 
@@ -1742,6 +1745,40 @@ def fetch_prices(ticker: str, start: pd.Timestamp, cache_dir: str=None, force_re
 # Advanced version: pages: results by period
 # --------------------------------------------------------------------------------------------
 
+def _quarterly_returns(twr: pd.Series) -> pd.Series:
+    """The return (%) of each calendar quarter from a cumulative TWR series; the first row is day zero."""
+    index=(1.0+twr.iloc[1:]/100.0).resample('QE').last()
+    return (index/index.shift(1).fillna(1.0)-1.0)*100.0
+
+
+def _quarterly_changes(cumulative: pd.Series) -> pd.Series:
+    """The increase of a cumulative money series in each calendar quarter; the first row is day zero."""
+    return cumulative.diff().iloc[1:].resample('QE').sum()
+
+
+def quarter_bars(ax, values: pd.Series, other: pd.Series, other_name: str, decimals: int):
+    """One bar per quarter: green/red with the value written at it, or, next to a benchmark
+    (other is not None), a pair of bars with a legend."""
+    positions=np.arange(len(values))
+    if other is None:
+        ax.bar(positions, values.values, color=[sign_color(v) for v in values.values], width=0.6)
+        if len(values)<=14:
+            for position, value in zip(positions, values.values):
+                ax.annotate(fmt_number(value, decimals), (position, value), textcoords='offset points', xytext=(0, 3 if value>=0 else -9), ha='center', fontsize=6.6, color=MUTED)
+        ax.margins(y=0.2)
+    else:
+        ax.bar(positions-0.2, values.values, color=CATEGORICAL_COLORS[0], width=0.4, label=t('common.portfolio'))
+        ax.bar(positions+0.2, other.values, color=CATEGORICAL_COLORS[2], width=0.4, label=other_name)
+        ax.legend(loc='upper left', fontsize=7.2, frameon=False)
+    # "Q1 2025" fits under a bar up to 12 quarters; beyond that the year goes on a second line, and past
+    # 20 quarters only every n-th bar is labelled, counted from the end so that the current one always is.
+    separator=' ' if len(values)<=12 else '\n'
+    ticks=positions[::-1][::max(1, int(np.ceil(len(values)/20)))][::-1]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"Q{values.index[i].quarter}{separator}{values.index[i].year}" for i in ticks])
+    ax.axhline(0, color=MUTED, lw=0.8)
+
+
 def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
     fig, canvas=new_page(t('periods.performance_by_period'))
     currency=summary['currency']
@@ -1768,31 +1805,21 @@ def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
         rows.append(cells)
     draw_table(canvas, 0.905, headers, rows, widths, aligns, font_size=7.3 if benchmark is not None else 7.8)
 
-    quarterly=(1.0+series['twr'].iloc[1:]/100.0).resample('QE').last()
-    quarterly=(quarterly/quarterly.shift(1).fillna(1.0)-1.0)*100.0
-    labels=[f"Q{date.quarter} {date.year}" for date in quarterly.index]
-    ax=add_axes(fig, 0.11, 0.43, 0.83, 0.20)
+    quarterly=_quarterly_returns(series['twr'])
+    other=None if benchmark is None else _quarterly_returns(benchmark_twr)
+    ax=add_axes(fig, 0.11, 0.505, 0.83, 0.15)
     style_axes(ax, t('periods.quarterly_return_twr'))
-    positions=np.arange(len(quarterly))
-    if benchmark is None:
-        ax.bar(positions, quarterly.values, color=[sign_color(v) for v in quarterly.values], width=0.6)
-        if len(quarterly)<=14:
-            for position, value in zip(positions, quarterly.values):
-                ax.annotate(fmt_number(value, 1), (position, value), textcoords='offset points', xytext=(0, 3 if value>=0 else -9), ha='center', fontsize=6.6, color=MUTED)
-        ax.margins(y=0.15)
-    else:
-        other=(1.0+benchmark_twr.iloc[1:]/100.0).resample('QE').last()
-        other=(other/other.shift(1).fillna(1.0)-1.0)*100.0
-        ax.bar(positions-0.2, quarterly.values, color=CATEGORICAL_COLORS[0], width=0.4, label=t('common.portfolio'))
-        ax.bar(positions+0.2, other.values, color=CATEGORICAL_COLORS[2], width=0.4, label=benchmark_name)
-        ax.legend(loc='upper left', fontsize=7.2, frameon=False)
-    step=max(1, len(labels)//10)
-    ax.set_xticks(positions[::step])
-    ax.set_xticklabels(labels[::step])
-    ax.axhline(0, color=MUTED, lw=0.8)
+    quarter_bars(ax, quarterly, other, benchmark_name, decimals=1)
     number_axis(ax, '%', 1)
 
-    ax=add_axes(fig, 0.11, 0.09, 0.83, 0.27)
+    quarterly_profit=_quarterly_changes(series['profit'])
+    other=None if benchmark is None else _quarterly_changes(benchmark['profit'])
+    ax=add_axes(fig, 0.11, 0.30, 0.83, 0.15)
+    style_axes(ax, t('periods.quarterly_profit', currency=currency))
+    quarter_bars(ax, quarterly_profit, other, benchmark_name, decimals=0)
+    number_axis(ax)
+
+    ax=add_axes(fig, 0.11, 0.065, 0.83, 0.18)
     style_axes(ax, t('periods.contribution_of_parts_to_cumulative', currency=currency))
     for number, (name, profit) in enumerate(summary['part_profit'].items()):
         ax.plot(profit.index, profit, lw=1.3, color=CATEGORICAL_COLORS[number%len(CATEGORICAL_COLORS)],

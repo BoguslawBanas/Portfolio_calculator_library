@@ -115,6 +115,7 @@
     "share_of_current_value": "доля текущей стоимости",
     "largest_currency": "Главная валюта",
     "quote_currency": "{top_currency} (валюта котировки)",
+    "quote_currency_without_bank": "{top_currency}, без банковских счетов",
     "no_data_2": "нет данных",
     "concentration": "Концентрация"
   },
@@ -181,6 +182,7 @@
     "contrib": "Взносы",
     "diff": "Разница",
     "quarterly_return_twr": "Квартальная доходность, TWR (%)",
+    "quarterly_profit": "Квартальная прибыль ({currency})",
     "contribution_of_parts_to_cumulative": "Вклад частей в накопленную прибыль ({currency})"
   },
   "transactions": {

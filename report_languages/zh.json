@@ -125,6 +125,7 @@
     "share_of_current_value": "占当前价值的比例",
     "largest_currency": "最大币种",
     "quote_currency": "{top_currency} (计价币种)",
+    "quote_currency_without_bank": "{top_currency}，不含银行账户",
     "no_data_2": "无数据",
     "concentration": "集中度"
   },
@@ -191,6 +192,7 @@
     "contrib": "投入",
     "diff": "差异",
     "quarterly_return_twr": "季度收益率，TWR (%)",
+    "quarterly_profit": "季度利润（{currency}）",
     "contribution_of_parts_to_cumulative": "各部分对累计收益的贡献 ({currency})"
   },
   "transactions": {

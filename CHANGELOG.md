@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [Unreleased]
+
+### Added
+- `generate_report.py`: the advanced report's "Performance by period" page has a quarterly profit
+  chart in the report currency, under the quarterly TWR chart (with the benchmark's bars when one
+  is given). New text `periods.quarterly_profit` in every language file.
+
+### Fixed
+- `generate_report.py`: the quarter labels of the quarterly charts no longer run into each other
+  over a long history.
+- `generate_report.py`: the "Concentration" heading no longer overlaps a long legend of the
+  instrument chart.
+- `generate_report.py`: the "Largest currency" card now agrees with the currency chart. It divided
+  by the whole portfolio value, bank accounts included, though they have no currency; its caption
+  says when they are left out (new text `structure.quote_currency_without_bank`).
+
 ## [0.6.2] - 2026-12-11
 
 ### Added
