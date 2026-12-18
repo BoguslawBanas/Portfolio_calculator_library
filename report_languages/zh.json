@@ -218,7 +218,7 @@
   "monthly": {
     "month": "月份",
     "month_by_month": "逐月明细",
-    "newest_first_net_contributions_change": "最新的在前。净投入 = 当月持有资产成本基准的变化。"
+    "newest_first_net_contributions_change": "最新的在前。净投入 = 当月投入的资金减去取出的资金（卖出、股息）。"
   },
   "risk": {
     "risk_analysis": "风险分析",
@@ -386,7 +386,7 @@
     "estimated_date": "预计日期",
     "the_projection_assumes_a_constant": "• 预测假设每月存入金额恒定 (最近一年的净平均值) 且年收益率恒定 - 仅为示意，并非承诺。",
     "the_rate_in_the_projection": "• 预测中 {currency}/{goal_currency} 的汇率固定为今日汇率；历史部分使用每天各自的汇率。",
-    "net_deposit_change_in_the": "• 净存入 = 持有资产成本基准的变化，与基准模拟中的口径一致。"
+    "net_deposit_change_in_the": "• 净存入 = 投入的资金减去取出的资金（卖出、股息），与基准模拟中的口径一致。"
   },
   "methodology": {
     "methodology_and_glossary": "方法与术语表",

@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Monat",
     "month_by_month": "Monat für Monat",
-    "newest_first_net_contributions_change": "Neueste zuerst. Nettoeinzahlungen = Veränderung des Einstandswerts der gehaltenen Anlagen im Monat."
+    "newest_first_net_contributions_change": "Neueste zuerst. Nettoeinzahlungen = eingezahltes minus entnommenes Geld (Verkäufe, Dividenden) im Monat."
   },
   "risk": {
     "risk_analysis": "Risikoanalyse",
@@ -376,7 +376,7 @@
     "estimated_date": "Voraussichtliches Datum",
     "the_projection_assumes_a_constant": "• Die Prognose geht von einer konstanten monatlichen Einzahlung (Nettodurchschnitt des letzten Jahres) und einer konstanten Jahresrendite aus – sie ist eine Veranschaulichung, kein Versprechen.",
     "the_rate_in_the_projection": "• Der Kurs {currency}/{goal_currency} ist in der Prognose fest (der heutige); die Historie verwendet den Kurs des jeweiligen Tages.",
-    "net_deposit_change_in_the": "• Nettoeinzahlung = Veränderung des Einstandswerts der gehaltenen Anlagen, wie in der Benchmark-Simulation."
+    "net_deposit_change_in_the": "• Nettoeinzahlung = eingezahltes minus entnommenes Geld (Verkäufe, Dividenden), wie in der Benchmark-Simulation."
   },
   "methodology": {
     "methodology_and_glossary": "Methodik und Glossar",

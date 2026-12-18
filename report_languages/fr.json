@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Mois",
     "month_by_month": "Mois par mois",
-    "newest_first_net_contributions_change": "Du plus récent au plus ancien. Apports nets = variation du prix de revient des actifs détenus au cours du mois."
+    "newest_first_net_contributions_change": "Du plus récent au plus ancien. Apports nets = argent versé moins argent retiré (ventes, dividendes) au cours du mois."
   },
   "risk": {
     "risk_analysis": "Analyse des risques",
@@ -376,7 +376,7 @@
     "estimated_date": "Date estimée",
     "the_projection_assumes_a_constant": "• La projection suppose un dépôt mensuel constant (moyenne nette de la dernière année) et un rendement annuel constant – c'est une illustration, pas une promesse.",
     "the_rate_in_the_projection": "• Le taux {currency}/{goal_currency} de la projection est fixe (celui d'aujourd'hui) ; l'historique utilise le taux de chaque jour.",
-    "net_deposit_change_in_the": "• Dépôt net = variation du prix de revient des actifs détenus, comme dans la simulation de l'indice de référence."
+    "net_deposit_change_in_the": "• Dépôt net = argent versé moins argent retiré (ventes, dividendes), comme dans la simulation de l'indice de référence."
   },
   "methodology": {
     "methodology_and_glossary": "Méthodologie et glossaire",

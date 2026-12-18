@@ -19,7 +19,7 @@ from .benchmark_calculator_library import Benchmark
 from .inflation_calculator_library import Inflation
 from .cache_library import DiskCache
 from .concurrency_library import Concurrency
-from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent
+from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent, net_contributions, peak_capital, sum_by_day
 
 
 class Portfolio(IrrMixin, ReprMixin):
@@ -40,15 +40,17 @@ class Portfolio(IrrMixin, ReprMixin):
     # Excludes only dividends, keeping realized profit (Profit - Dividend). Also always present.
     PROFIT_EXCLUDING_DIVIDEND_COLUMN='Profit_excluding_dividends'
     DAILY_RETURN_COLUMN='Daily_return'
+    # The day's real net cash flow (Decimal), set in __init__: positive when money was put in
+    # (what buys/deposits cost), negative when it came out (sale proceeds, dividends and interest
+    # paid out, maturities, withdrawals) - see calculator_mixins.net_contributions. A sell and a
+    # buy on the same day net out, so a swap isn't new money. TWR, IRR, simulate_benchmark/
+    # simulate_inflation and total_capital_invested are built on it.
+    CASH_FLOW_COLUMN='Cash_flow'
     # Cumulative money-weighted return (%), float - set in __init__ by calculate_irr (IrrMixin).
     IRR_COLUMN='Irr'
     # Cumulative time-weighted return (%), float - set in __init__ (see calculator_mixins.
     # twr_percent).
     TWR_COLUMN='Twr'
-    # Working-only columns, created and dropped again within calculate_irr.
-    PREV_MONEY_INVESTED_COLUMN='Prev_money_inv'
-    TOTAL_MONEY_COLUMN='Total_money'
-    CASHFLOW_COLUMN='Cashflow'
 
     # --- Output: columns of holdings() (one row per stock/ETF in a Stock source). ---
     HOLDINGS_ISIN_COLUMN='isin'
@@ -184,14 +186,20 @@ class Portfolio(IrrMixin, ReprMixin):
         # (unrealized, dividends, realized) - unlike total_current_value, a sold/matured
         # position keeps its realized gain here instead of dropping to 0.
         self.total_value=Decimal('0')
-        # The most of the user's own money ever tied up in each position at once, summed - unlike
-        # total_money_invested, money sold and bought back into the same position isn't counted
-        # twice. See calculator_mixins.CapitalInvestedMixin.
+        # The most of the user's own money ever tied up in the portfolio at once: the peak of the
+        # cumulative Cash_flow. Unlike total_money_invested, money sold and bought back - in the
+        # same position or, the same day, another one - isn't counted twice. Set after merge.
+        # See calculator_mixins.CapitalInvestedMixin.
         self.total_capital_invested=Decimal('0')
         # total_capital_invested + Profit: the money put in plus every gain ever made on it - i.e.
         # what it turned into (everything paid back plus the market value of what's still held,
         # net of anything reinvested). A closed position is compared against what was put into it.
         self.total_capital_value=Decimal('0')
+        # The absolute amounts (Decimal) behind distribution_by_ticker_capital_invested/
+        # distribution_by_part_capital_invested: each ticker's own peak (a ticker held in two
+        # directories sums both), and each part's peak of its directories summed day by day.
+        self.capital_invested_by_ticker=dict()
+        self.capital_invested_by_part=dict()
         # Fund fees, from every Stock source's own ter_json-derived figures (see Stock).
         self.ter_by_ticker=dict()
         self.ter_cost_per_year_by_ticker=dict()
@@ -242,6 +250,37 @@ class Portfolio(IrrMixin, ReprMixin):
                     self._absorb_source(part, dir, source, supports_currency=False)
                 portfolio_list.append(source)
 
+        self.data=self.merge(portfolio_list)
+        net=net_contributions(self.data[self.MONEY_INVESTED_COLUMN], self.data[self.PROFIT_COLUMN], self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN])
+        # merge's prepended zero day makes the first real day's change the whole of its flow.
+        self.data[self.CASH_FLOW_COLUMN]=net.diff().fillna(Decimal('0'))
+        self.data[self.TWR_COLUMN]=twr_percent(self.data[self.CASH_FLOW_COLUMN], self._market_value(), self.data[self.PROFIT_COLUMN])
+        # Money-weighted IRR, like Twr computed up front, so self.portfolio always exists.
+        self.calculate_irr()
+
+        # Capital invested nets money moved between positions at every level but the ticker: the
+        # whole portfolio's, each part's (its directories summed day by day) and each directory's
+        # (source.total_capital_invested) peak. Shares are of the per-key amounts' own sum.
+        self.total_capital_invested=peak_capital(net)
+        self.total_capital_value=self.total_capital_invested+self.total_revenue
+        for part, directories in self.directories_by_part.items():
+            frames=[self.sources_by_directory[directory].data for directory in directories]
+            capital=peak_capital(sum_by_day(net_contributions(frame[self.MONEY_INVESTED_COLUMN], frame[self.PROFIT_COLUMN], frame[self.PROFIT_WITHOUT_DIVIDEND_COLUMN]) for frame in frames))
+            self.capital_invested_by_part[part]=capital
+            self.distribution_by_part_capital_invested[part]=capital
+            self.distribution_by_part_capital_value[part]=capital+self.distribution_by_part_revenue[part]
+        self.capital_invested_by_ticker=dict(self.distribution_by_ticker_capital_invested)
+
+        # Denominators of the two capital metrics: the sum of each family's own per-key amounts.
+        capital_sums=dict()
+        for family in ('part', 'directory', 'ticker'):
+            for suffix in ('_capital_invested', '_capital_value'):
+                capital_sums[family+suffix]=sum(getattr(self, f'distribution_by_{family}{suffix}').values(), Decimal('0'))
+        # Currency shares the ticker family's sums, like every other currency metric shares its
+        # total (bank accounts have no currency, so a currency family can add up to under 100%).
+        capital_sums['currency_capital_invested']=capital_sums['ticker_capital_invested']
+        capital_sums['currency_capital_value']=capital_sums['ticker_capital_value']
+
         # A portfolio fully matured/sold out has a 0 total for one or more of these metrics while
         # its distribution dict is still non-empty - guard each division for a correct 0.0
         # instead of a ZeroDivisionError. Every value/total here is Decimal (money); the
@@ -252,8 +291,8 @@ class Portfolio(IrrMixin, ReprMixin):
             ('_current_value', self.total_current_value),
             ('_revenue', self.total_revenue),
             ('_total_value', self.total_value),
-            ('_capital_invested', self.total_capital_invested),
-            ('_capital_value', self.total_capital_value),
+            ('_capital_invested', capital_sums['part_capital_invested']),
+            ('_capital_value', capital_sums['part_capital_value']),
         ):
             by_part=getattr(self, f'distribution_by_part{suffix}')
             for key, value in by_part.items():
@@ -274,11 +313,11 @@ class Portfolio(IrrMixin, ReprMixin):
         for key, value in self.distribution_by_directory_total_value.items():
             self.distribution_by_directory_total_value[key]=100.0*float(value)/float(self.total_value) if self.total_value else 0.0
 
-        for key, value in self.distribution_by_directory_capital_invested.items():
-            self.distribution_by_directory_capital_invested[key]=100.0*float(value)/float(self.total_capital_invested) if self.total_capital_invested else 0.0
-
-        for key, value in self.distribution_by_directory_capital_value.items():
-            self.distribution_by_directory_capital_value[key]=100.0*float(value)/float(self.total_capital_value) if self.total_capital_value else 0.0
+        for suffix in ('_capital_invested', '_capital_value'):
+            total=capital_sums['directory'+suffix]
+            by_key=getattr(self, 'distribution_by_directory'+suffix)
+            for key, value in by_key.items():
+                by_key[key]=100.0*float(value)/float(total) if total else 0.0
 
         for key, value in self.distribution_by_ticker.items():
             self.distribution_by_ticker[key]=100.0*float(value)/float(self.total_money_invested) if self.total_money_invested else 0.0
@@ -295,11 +334,11 @@ class Portfolio(IrrMixin, ReprMixin):
         for key, value in self.distribution_by_ticker_total_value.items():
             self.distribution_by_ticker_total_value[key]=100.0*float(value)/float(self.total_value) if self.total_value else 0.0
 
-        for key, value in self.distribution_by_ticker_capital_invested.items():
-            self.distribution_by_ticker_capital_invested[key]=100.0*float(value)/float(self.total_capital_invested) if self.total_capital_invested else 0.0
-
-        for key, value in self.distribution_by_ticker_capital_value.items():
-            self.distribution_by_ticker_capital_value[key]=100.0*float(value)/float(self.total_capital_value) if self.total_capital_value else 0.0
+        for suffix in ('_capital_invested', '_capital_value'):
+            total=capital_sums['ticker'+suffix]
+            by_key=getattr(self, 'distribution_by_ticker'+suffix)
+            for key, value in by_key.items():
+                by_key[key]=100.0*float(value)/float(total) if total else 0.0
 
         for key, value in self.distribution_by_currency.items():
             self.distribution_by_currency[key]=100.0*float(value)/float(self.total_money_invested) if self.total_money_invested else 0.0
@@ -316,25 +355,14 @@ class Portfolio(IrrMixin, ReprMixin):
         for key, value in self.distribution_by_currency_total_value.items():
             self.distribution_by_currency_total_value[key]=100.0*float(value)/float(self.total_value) if self.total_value else 0.0
 
-        for key, value in self.distribution_by_currency_capital_invested.items():
-            self.distribution_by_currency_capital_invested[key]=100.0*float(value)/float(self.total_capital_invested) if self.total_capital_invested else 0.0
-
-        for key, value in self.distribution_by_currency_capital_value.items():
-            self.distribution_by_currency_capital_value[key]=100.0*float(value)/float(self.total_capital_value) if self.total_capital_value else 0.0
+        for suffix in ('_capital_invested', '_capital_value'):
+            total=capital_sums['currency'+suffix]
+            by_key=getattr(self, 'distribution_by_currency'+suffix)
+            for key, value in by_key.items():
+                by_key[key]=100.0*float(value)/float(total) if total else 0.0
 
         # A ratio, not money - float, guarded like the distributions above.
         self.weighted_ter=100.0*float(self.total_ter_cost_per_year)/float(self.total_current_value) if self.total_current_value else 0.0
-
-        self.data=self.merge(portfolio_list)
-        # Market value actually held is Money_invested + Profit_without_dividends - realized
-        # gains/dividends already taken out of positions aren't exposed to the next day's move.
-        self.data[self.TWR_COLUMN]=twr_percent(
-            self.data[self.MONEY_INVESTED_COLUMN],
-            self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN],
-            self.data[self.PROFIT_COLUMN],
-        )
-        # Money-weighted IRR, like Twr computed up front, so self.portfolio always exists.
-        self.calculate_irr()
 
         if cache_dir is not None:
             DiskCache(cache_dir).evict_stale_if_due()
@@ -396,11 +424,10 @@ class Portfolio(IrrMixin, ReprMixin):
             ('_current_value', source.total_current_value),
             ('_revenue', source.total_revenue),
             ('_total_value', source.total_money_currently_invested+source.total_revenue),
-            ('_capital_invested', source.total_capital_invested),
-            ('_capital_value', source.total_capital_invested+source.total_revenue),
         ):
             by_part=getattr(self, f'distribution_by_part{suffix}')
             by_part[part]=by_part.get(part, Decimal('0'))+amount
+        # A part's capital invested/value are its own peak, set in __init__ once every source is in.
         self.distribution_by_directory[dir]=source.total_money_invested
         self.distribution_by_directory_currently_invested[dir]=source.total_money_currently_invested
         self.distribution_by_directory_current_value[dir]=source.total_current_value
@@ -413,8 +440,6 @@ class Portfolio(IrrMixin, ReprMixin):
         self.total_current_value+=source.total_current_value
         self.total_revenue+=source.total_revenue
         self.total_value+=source.total_money_currently_invested+source.total_revenue
-        self.total_capital_invested+=source.total_capital_invested
-        self.total_capital_value+=source.total_capital_invested+source.total_revenue
 
         # Neither total_value (currently invested + revenue) nor capital_value (capital invested +
         # revenue) is exposed per ticker by any source - built here from the per-key amounts
@@ -432,8 +457,13 @@ class Portfolio(IrrMixin, ReprMixin):
             for key, value in source_ticker.items():
                 # value (a %) and total (Decimal money) are reconstructed back to an absolute
                 # amount here - computed in float (an approximation of the source's own rounding),
-                # then cast to Decimal at the point it becomes a stored money figure.
-                amount=to_money(value/100.0*float(total))
+                # then cast to Decimal at the point it becomes a stored money figure. Capital
+                # invested is the exception: its shares aren't of source.total_capital_invested,
+                # so its absolute per-key amounts are read directly.
+                if source_ticker is source.distribution_by_ticker_capital_invested:
+                    amount=source.capital_invested_by_ticker[key]
+                else:
+                    amount=to_money(value/100.0*float(total))
                 target_ticker[key]=target_ticker.get(key, Decimal('0'))+amount
                 if supports_currency:
                     self._accumulate_by_currency(target_currency, source.currency_by_ticker, key, amount)
@@ -543,10 +573,10 @@ class Portfolio(IrrMixin, ReprMixin):
             symbol_currency=currency.get(name) if isinstance(currency, dict) else currency
             currencies[ticker]=symbol_currency or default_currency
 
-        # MONEY_INVESTED_COLUMN is Decimal - Benchmark's own contributions contract is float (its
+        # CASH_FLOW_COLUMN is Decimal - Benchmark's own contributions contract is float (its
         # constructor immediately .round(2)s it, then re-derives its own Decimal Money_invested/
         # Profit from that), so the day-by-day cash-flow schedule is handed over as float here.
-        contributions=self.data[self.MONEY_INVESTED_COLUMN].diff().fillna(Decimal('0')).astype(float)
+        contributions=self.data[self.CASH_FLOW_COLUMN].astype(float)
         return Benchmark(contributions, tickers, currency=currencies, currency_to=currency_to or self.currency_to, cache_dir=cache_dir, force_refresh=force_refresh)
 
     def simulate_inflation(self, index_file: str) -> Inflation:
@@ -557,8 +587,14 @@ class Portfolio(IrrMixin, ReprMixin):
         purchasing power, so this portfolio's Profit minus it is what it earned beyond inflation.
         The index must be that of the currency the portfolio is in (currency_to)."""
         # Float for the same reason as in simulate_benchmark: Inflation's contributions contract.
-        contributions=self.data[self.MONEY_INVESTED_COLUMN].diff().fillna(Decimal('0')).astype(float)
+        contributions=self.data[self.CASH_FLOW_COLUMN].astype(float)
         return Inflation(contributions, index_file)
+
+    def _market_value(self) -> pd.Series:
+        """Market value actually held each day: Money_invested + Profit_without_dividends -
+        realized gains, dividends and interest already paid out aren't in it (they are in
+        Cash_flow). IrrMixin's terminal value and the TWR's exposure."""
+        return self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN]
 
     @classmethod
     def _resolve_benchmark_symbol(cls, symbol: str, asset_type: str, tickers_json: str=None) -> tuple:
@@ -609,7 +645,12 @@ class Portfolio(IrrMixin, ReprMixin):
             index=[pd.to_datetime(self.portfolio.index[0]-timedelta_to_subtract, format='%Y-%m-%d')]
         )
         dataframe=pd.concat([self.portfolio, new_row]).sort_index()
-        self.portfolio=dataframe.resample(resample_rule).ffill()
+        resampled=dataframe.resample(resample_rule).ffill()
+        # Every column is a running figure taken at the bucket's end, except Cash_flow - a day's
+        # own flow - which becomes the bucket's total.
+        if self.CASH_FLOW_COLUMN in dataframe.columns:
+            resampled[self.CASH_FLOW_COLUMN]=dataframe[self.CASH_FLOW_COLUMN].resample(resample_rule).sum()
+        self.portfolio=resampled
         return self.portfolio
 
     def calculate_money_earned_between_dates(self, start_date: datetime, end_date: datetime) -> Decimal:

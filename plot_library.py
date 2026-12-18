@@ -10,6 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from .portfolio_calculator_library import Portfolio
 from .price_source_library import PriceSource
+from .calculator_mixins import net_contributions
 
 # Colorblind-safe categorical palette (fixed order, never cycled/generated).
 CATEGORICAL_COLORS=['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948']
@@ -115,28 +116,37 @@ class Plot:
         return benchmark.data[benchmark.TWR_COLUMN].resample(resample_rule).ffill()
 
     def money_plot(self, kind: str=MONEY_PLOT_KIND_PLOT, benchmark=None, benchmark_name: str='Benchmark', path_to_save_fig: str=None):
-        """Money invested vs. total revenue over time.
-        kind: 'plot' — two overlaid line plots, or 'stacked_plot' — stacked area plot.
+        """Net contributions vs. market value over time.
+        Net contributions: the user's own money still in - everything put in minus everything
+        taken back out (sale proceeds, dividends and interest paid out, withdrawals), see
+        calculator_mixins.net_contributions; a swap leaves it unchanged. Market value: what is held
+        (Money_invested + Profit_without_dividends). Market value minus net contributions is
+        Profit.
+        kind: 'plot' — two overlaid line plots, or 'stacked_plot' — stacked area plot of net
+        contributions and Profit (adding up to market value).
         benchmark: optional Benchmark (from Portfolio.simulate_benchmark) to overlay - its own
-        revenue (Money_invested + Profit), reindexed (ffill) onto this portfolio's own dates, as
-        an extra line regardless of kind - so a benchmark trailing in IRR% but ahead in absolute
-        money (or vice versa, see performance_plot's own IRR-only comparison) is visible directly.
+        market value (Money_invested + Profit: its Money_invested is the same net contributions),
+        reindexed (ffill) onto this portfolio's own dates, as an extra line regardless of kind - so
+        a benchmark trailing in IRR% but ahead in absolute money (or vice versa, see
+        performance_plot's own IRR-only comparison) is visible directly.
         benchmark_name: legend label for the benchmark's line, used only when benchmark is given."""
         dataframe=self.portfolio.portfolio
-        # MONEY_INVESTED_COLUMN/PROFIT_COLUMN are Decimal - cast to float for plotly, which
-        # doesn't render Decimal values.
+        # The money columns are Decimal - cast to float for plotly, which doesn't render Decimal
+        # values. Read as levels, not summed from Cash_flow, so a resample() doesn't affect them.
         money_invested=dataframe[self.portfolio.MONEY_INVESTED_COLUMN].astype(float)
         profit=dataframe[self.portfolio.PROFIT_COLUMN].astype(float)
-        revenue=money_invested+profit
+        profit_without_dividends=dataframe[self.portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)
+        contributions=net_contributions(money_invested, profit, profit_without_dividends)
+        market_value=money_invested+profit_without_dividends
 
         if kind==self.MONEY_PLOT_KIND_PLOT:
             traces=[
-                go.Scatter(x=dataframe.index, y=money_invested, mode='lines', name='Money_invested'),
-                go.Scatter(x=dataframe.index, y=revenue, mode='lines', name='Revenue'),
+                go.Scatter(x=dataframe.index, y=contributions, mode='lines', name='Net contributions'),
+                go.Scatter(x=dataframe.index, y=market_value, mode='lines', name='Market value'),
             ]
         elif kind==self.MONEY_PLOT_KIND_STACKED_PLOT:
             traces=[
-                go.Scatter(x=dataframe.index, y=money_invested, mode='lines', name='Money_invested', stackgroup='one'),
+                go.Scatter(x=dataframe.index, y=contributions, mode='lines', name='Net contributions', stackgroup='one'),
                 go.Scatter(x=dataframe.index, y=profit, mode='lines', name='Profit', stackgroup='one'),
             ]
         else:
@@ -145,7 +155,7 @@ class Plot:
         if benchmark is not None:
             benchmark_money_invested=self._reindex_benchmark_column(benchmark, benchmark.MONEY_INVESTED_COLUMN, dataframe.index)
             benchmark_profit=self._reindex_benchmark_column(benchmark, benchmark.PROFIT_COLUMN, dataframe.index)
-            traces.append(go.Scatter(x=dataframe.index, y=benchmark_money_invested+benchmark_profit, mode='lines', name=f'{benchmark_name} revenue'))
+            traces.append(go.Scatter(x=dataframe.index, y=benchmark_money_invested+benchmark_profit, mode='lines', name=f'{benchmark_name} market value'))
 
         fig=go.Figure(data=traces)
         fig.update_layout(xaxis_title="Time", yaxis_title="Money", legend=dict(x=0, y=1))
@@ -294,16 +304,16 @@ class Plot:
         self._render(fig, path_to_save_fig)
 
     def cashflow_plot(self, resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_MONTHLY, path_to_save_fig: str=None):
-        """Net contributions (positive bars) and withdrawals (negative bars) per resample_rule
-        period - Money_invested's day-over-day diffs, summed per bucket - complementing
+        """Money put in (positive bars) and taken out (negative bars) per resample_rule period -
+        Portfolio's Cash_flow, summed per bucket: buys and deposits in, sale proceeds, dividends
+        and interest paid out and withdrawals out, so a swap nets to nothing - complementing
         money_plot's cumulative view with how much actually moved in/out each period. Reads
         self.portfolio.data, not .portfolio, so - like revenue_plot - a resample() doesn't
         affect it."""
         dataframe=self.portfolio.data
-        # MONEY_INVESTED_COLUMN is Decimal - cast to float for plotly, which doesn't render
-        # Decimal values.
-        money_invested=dataframe[self.portfolio.MONEY_INVESTED_COLUMN].astype(float)
-        daily_cashflow=money_invested.diff().fillna(0.0)
+        # CASH_FLOW_COLUMN is Decimal - cast to float for plotly, which doesn't render Decimal
+        # values.
+        daily_cashflow=dataframe[self.portfolio.CASH_FLOW_COLUMN].astype(float)
         periodic_cashflow=daily_cashflow.resample(resample_rule).sum()
 
         colors=[COLOR_GOOD if value>=0 else COLOR_CRITICAL for value in periodic_cashflow]

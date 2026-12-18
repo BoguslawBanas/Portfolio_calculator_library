@@ -20,7 +20,7 @@ import plotly.graph_objects as go
 
 from Portfolio_calculator_library import Portfolio, Plot, Benchmark
 from Portfolio_calculator_library.plot_library import COLOR_GOOD, COLOR_CRITICAL
-from Portfolio_calculator_library.calculator_mixins import twr_percent
+from Portfolio_calculator_library.calculator_mixins import twr_percent, net_contributions
 
 
 def build_portfolio(make_source_dir, make_tickers_json, currency_to='usd'):
@@ -73,13 +73,18 @@ def test_money_plot_line_kind_matches_underlying_data(portfolio, captured_figure
 
     assert path is None
     assert len(fig.data)==2
-    assert fig.data[0].name=='Money_invested'
-    assert fig.data[1].name=='Revenue'
+    assert fig.data[0].name=='Net contributions'
+    assert fig.data[1].name=='Market value'
     data=portfolio.portfolio
-    expected_invested=data[Portfolio.MONEY_INVESTED_COLUMN].astype(float).tolist()
-    expected_revenue=(data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)+data[Portfolio.PROFIT_COLUMN].astype(float)).tolist()
-    assert list(fig.data[0].y)==pytest.approx(expected_invested)
-    assert list(fig.data[1].y)==pytest.approx(expected_revenue)
+    # The fixture's real cash flows: 1000 in on 2024-01-15, the sell's 480 proceeds out on
+    # 2024-03-01, the 25 dividend out on 2024-06-01.
+    expected_contributions=data[Portfolio.CASH_FLOW_COLUMN].astype(float).cumsum()
+    assert list(fig.data[0].y)==pytest.approx(expected_contributions.tolist())
+    assert fig.data[0].y[-1]==pytest.approx(1000.0-480.0-25.0)
+    expected_value=(data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)).tolist()
+    assert list(fig.data[1].y)==pytest.approx(expected_value)
+    # Market value minus net contributions is Profit.
+    assert [value-contributed for value, contributed in zip(fig.data[1].y, fig.data[0].y)]==pytest.approx(data[Portfolio.PROFIT_COLUMN].astype(float).tolist())
 
 
 def test_money_plot_stacked_kind_uses_profit_not_revenue(portfolio, captured_figures):
@@ -98,14 +103,14 @@ def test_money_plot_rejects_unknown_kind(portfolio):
         plot.money_plot(kind='nonsense')
 
 
-def test_money_plot_with_benchmark_adds_revenue_overlay_line(portfolio, captured_figures):
+def test_money_plot_with_benchmark_adds_market_value_overlay_line(portfolio, captured_figures):
     plot=Plot(portfolio)
     benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
     plot.money_plot(benchmark=benchmark, benchmark_name='FAKEUSD')
     fig, _=captured_figures[-1]
 
     assert len(fig.data)==3
-    assert fig.data[2].name=='FAKEUSD revenue'
+    assert fig.data[2].name=='FAKEUSD market value'
     data=portfolio.portfolio
     expected=(benchmark.data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)+benchmark.data[Portfolio.PROFIT_COLUMN].astype(float)).reindex(data.index).ffill()
     assert list(fig.data[2].y)==pytest.approx(expected.tolist())
@@ -275,8 +280,10 @@ def stub_portfolio(money_invested: list, profit_without_dividends: list, profit:
         Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN: money(profit_without_dividends),
         Portfolio.PROFIT_COLUMN: money(profit),
     }, index=index)
+    net=net_contributions(data[Portfolio.MONEY_INVESTED_COLUMN], data[Portfolio.PROFIT_COLUMN], data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN])
+    data[Portfolio.CASH_FLOW_COLUMN]=net.diff().fillna(net.iloc[0])
     data[Portfolio.TWR_COLUMN]=twr_percent(
-        data[Portfolio.MONEY_INVESTED_COLUMN],
+        data[Portfolio.CASH_FLOW_COLUMN],
         data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN],
         data[Portfolio.PROFIT_COLUMN],
     )
@@ -409,17 +416,20 @@ def test_drawdown_plot_value_method_matches_running_peak_to_trough_decline(portf
     assert all(value<=1e-9 for value in fig.data[0].y)  # never above its own running peak
 
 
-def test_cashflow_plot_matches_periodic_money_invested_diff(portfolio, captured_figures):
+def test_cashflow_plot_shows_the_real_cash_flows(portfolio, captured_figures):
     plot=Plot(portfolio)
     plot.cashflow_plot(resample_rule='D')
     fig, path=captured_figures[-1]
 
     assert path is None
     data=portfolio.data
-    money_invested=data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)
-    expected=money_invested.diff().fillna(0.0)
     assert list(fig.data[0].x)==list(data.index)
-    assert list(fig.data[0].y)==pytest.approx(expected.tolist())
+    assert list(fig.data[0].y)==pytest.approx(data[Portfolio.CASH_FLOW_COLUMN].astype(float).tolist())
+    by_day=dict(zip(fig.data[0].x, fig.data[0].y))
+    # The sell takes out its proceeds (4 x 120), not the 400 of cost basis it removes.
+    assert by_day[pd.Timestamp('2024-01-15')]==pytest.approx(1000.0)
+    assert by_day[pd.Timestamp('2024-03-01')]==pytest.approx(-480.0)
+    assert by_day[pd.Timestamp('2024-06-01')]==pytest.approx(-25.0)
 
 
 def test_cashflow_plot_colors_bars_by_sign(portfolio, captured_figures):

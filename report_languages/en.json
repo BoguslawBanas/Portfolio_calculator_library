@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Month",
     "month_by_month": "Month by month",
-    "newest_first_net_contributions_change": "Newest first. Net contributions = change in the cost basis of held assets during the month."
+    "newest_first_net_contributions_change": "Newest first. Net contributions = money put in minus money taken out (sales, dividends) in the month."
   },
   "risk": {
     "risk_analysis": "Risk analysis",
@@ -376,7 +376,7 @@
     "estimated_date": "Estimated date",
     "the_projection_assumes_a_constant": "• The projection assumes a constant monthly deposit (net average of the last year) and a constant annual return - it is an illustration, not a promise.",
     "the_rate_in_the_projection": "• The {currency}/{goal_currency} rate in the projection is fixed (today's); the history uses each day's own rate.",
-    "net_deposit_change_in_the": "• Net deposit = change in the cost basis of held assets, as in the benchmark simulation."
+    "net_deposit_change_in_the": "• Net deposit = money put in minus money taken out (sales, dividends), as in the benchmark simulation."
   },
   "methodology": {
     "methodology_and_glossary": "Methodology and glossary",

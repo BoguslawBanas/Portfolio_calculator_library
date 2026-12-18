@@ -17,6 +17,43 @@ or file layout.
   one takes longer: about 0.1 s for 2 years of history, 1 s for 10. `calculate_irr()` is still
   there; calling it again recomputes the IRR and undoes a `resample()`. The lazy IRR guards in
   `Plot` and `generate_report.py` are gone.
+- **Real cash flows, and swaps.** Cash flows used to be read from changes in `Money_invested` (cost
+  basis), so a sell took out only what had been paid for it, not what it brought in, and selling
+  one position to buy another counted the purchase as new money. `Portfolio.data` now has a
+  `Cash_flow` column - each day's money actually put in (buys, deposits) or taken out (sale
+  proceeds, dividends and interest paid out, maturities, withdrawals), derived from
+  `Money_invested - (Profit - Profit_without_dividends)` - and everything that needs cash flows uses
+  it. A sell and a buy on the same day net out, with no new CSV column: buying for more counts the
+  difference as new money, money left over counts as taken out. **This changes the reported
+  numbers of any portfolio with sells, dividends, bond maturities or withdrawals:**
+  - `Twr`: a day's inflow is its positive `Cash_flow`.
+  - `Irr`: discounts `Cash_flow` against the market value held (`Money_invested +
+    Profit_without_dividends`), instead of changes in `Money_invested` against `Money_invested +
+    Profit`. Dividends now count as received on the day they're paid.
+  - `simulate_benchmark`/`simulate_inflation` pass `Cash_flow` as the contributions, so a
+    `Benchmark`'s `Money_invested` is the net money put in (it can go negative after selling at a
+    gain) and no longer equals the portfolio's cost basis. `Benchmark.data` also has `Cash_flow`.
+  - Capital invested: `total_capital_invested` of a source, a part (new
+    `Portfolio.capital_invested_by_part`) and the whole `Portfolio` is the peak of their positions'
+    net contributions summed day by day, so a swap isn't counted twice; per ticker it is unchanged
+    (new `capital_invested_by_ticker`, absolute amounts, on every source and on `Portfolio`). The
+    `distribution_by_*_capital_invested`/`_capital_value` percentages are shares of their family's
+    own sum, not of `total_capital_invested`. `total_capital_value` is `total_capital_invested +
+    total_revenue`.
+  - `Plot.money_plot` shows net contributions vs. market value (stacked: net contributions and
+    `Profit`); its benchmark line is the benchmark's market value. `Plot.cashflow_plot` charts
+    `Cash_flow`.
+  - `Portfolio.resample()` sums `Cash_flow` per bucket instead of taking its last day.
+  - `generate_report.py`: net contributions (yearly and monthly tables, the monthly deposit chart,
+    period table, goal page's average deposit), TWR/IRR of parts and of a total of several
+    portfolios, and capital invested of parts and totals use the real cash flows. New texts for
+    `monthly.newest_first_net_contributions_change` and `goal.net_deposit_change_in_the` in every
+    language file.
+  - `twr_percent` takes the daily cash flow as its first argument instead of `Money_invested`; the
+    new `calculator_mixins.net_contributions`, `peak_capital` and `sum_by_day` helpers are shared.
+    `IrrMixin` needs a `CASH_FLOW_COLUMN` and a `_market_value()`; `calculate_irr()` no longer adds a
+    `Total_money` column, and the `PREV_MONEY_INVESTED_COLUMN`/`TOTAL_MONEY_COLUMN`/`CASHFLOW_COLUMN`
+    constants are gone.
 
 ## [0.6.3] - 2026-12-18
 

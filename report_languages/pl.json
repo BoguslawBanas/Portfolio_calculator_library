@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Miesiąc",
     "month_by_month": "Miesiąc po miesiącu",
-    "newest_first_net_contributions_change": "Od najnowszego. Wpłaty netto = zmiana kosztu nabycia posiadanych aktywów w miesiącu."
+    "newest_first_net_contributions_change": "Od najnowszego. Wpłaty netto = pieniądze wpłacone minus wypłacone (sprzedaże, dywidendy) w miesiącu."
   },
   "risk": {
     "risk_analysis": "Analiza ryzyka",
@@ -376,7 +376,7 @@
     "estimated_date": "Szacowana data",
     "the_projection_assumes_a_constant": "• Prognoza zakłada stałą miesięczną wpłatę (średnia netto z ostatniego roku) i stały zwrot roczny - to ilustracja, nie obietnica.",
     "the_rate_in_the_projection": "• Kurs {currency}/{goal_currency} w prognozie jest stały (dzisiejszy); w historii liczy się kurs z danego dnia.",
-    "net_deposit_change_in_the": "• Wpłata netto = zmiana kosztu nabycia posiadanych aktywów, tak jak w symulacji benchmarku."
+    "net_deposit_change_in_the": "• Wpłata netto = pieniądze wpłacone minus wypłacone (sprzedaże, dywidendy), tak jak w symulacji benchmarku."
   },
   "methodology": {
     "methodology_and_glossary": "Metodologia i słownik",
