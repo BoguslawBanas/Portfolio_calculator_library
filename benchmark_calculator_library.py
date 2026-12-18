@@ -1,8 +1,8 @@
 """
 Benchmark calculator: simulates buying one stock/ETF ticker - or a weighted basket of several -
 with the same day-by-day cash contributions a Portfolio actually made ("what if this money had
-gone into SPY instead", or "60% SPY / 40% gold"), so its IRR is directly comparable to
-Portfolio.calculate_irr(). Dividends are reinvested into the ticker that paid them.
+gone into SPY instead", or "60% SPY / 40% gold"), so its IRR is directly comparable to the
+Portfolio's own. Dividends are reinvested into the ticker that paid them.
 
 Not meant to be constructed directly - see Portfolio.simulate_benchmark.
 """
@@ -112,6 +112,8 @@ class Benchmark(IrrMixin, ReprMixin):
             self.data[self.PROFIT_COLUMN],
             inflows_at_start_of_day=False,
         )
+        # Same as Portfolio: the IRR is computed up front, so self.portfolio always exists.
+        self.calculate_irr()
 
         self.total_money_invested=to_money(contributions.clip(lower=0.0).sum())
         self.total_current_value=to_money(total_value[-1]) if n else Decimal('0')

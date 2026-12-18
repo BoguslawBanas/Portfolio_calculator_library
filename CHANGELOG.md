@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [Unreleased]
+
+### Changed
+- `Portfolio` and `Benchmark` compute their IRR at construction, as they already did `Twr`: the
+  `Irr` column is in `self.data` and `self.portfolio` exists as soon as the object is built, so
+  `Plot.money_plot`/`performance_plot`/`benchmark_comparison_plot`/`period_return_bar_plot`,
+  `resample()` and `calculate_money_earned_between_dates*` work without calling `calculate_irr()`
+  first (they used to raise `AttributeError` on a `Portfolio` that never had it called). Building
+  one takes longer: about 0.1 s for 2 years of history, 1 s for 10. `calculate_irr()` is still
+  there; calling it again recomputes the IRR and undoes a `resample()`. The lazy IRR guards in
+  `Plot` and `generate_report.py` are gone.
+
 ## [0.6.3] - 2026-12-18
 
 ### Changed

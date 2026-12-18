@@ -1,7 +1,7 @@
 """
 Portfolio calculator: combines one or more Stock/PolishRetailBonds/Commodity/Crypto/BankAccount
 sources into a single portfolio-level DataFrame. The constructor builds each source once and
-merges their DataFrames; other methods (calculate_irr, resample, ...) operate on that state
+merges their DataFrames, adding the Twr and Irr columns; other methods (resample, ...) operate on that state
 instead of retaking a dataframe argument each call.
 """
 
@@ -40,9 +40,10 @@ class Portfolio(IrrMixin, ReprMixin):
     # Excludes only dividends, keeping realized profit (Profit - Dividend). Also always present.
     PROFIT_EXCLUDING_DIVIDEND_COLUMN='Profit_excluding_dividends'
     DAILY_RETURN_COLUMN='Daily_return'
+    # Cumulative money-weighted return (%), float - set in __init__ by calculate_irr (IrrMixin).
     IRR_COLUMN='Irr'
     # Cumulative time-weighted return (%), float - set in __init__ (see calculator_mixins.
-    # twr_percent), so unlike IRR_COLUMN it needs no calculate_irr() call.
+    # twr_percent).
     TWR_COLUMN='Twr'
     # Working-only columns, created and dropped again within calculate_irr.
     PREV_MONEY_INVESTED_COLUMN='Prev_money_inv'
@@ -332,6 +333,8 @@ class Portfolio(IrrMixin, ReprMixin):
             self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN],
             self.data[self.PROFIT_COLUMN],
         )
+        # Money-weighted IRR, like Twr computed up front, so self.portfolio always exists.
+        self.calculate_irr()
 
         if cache_dir is not None:
             DiskCache(cache_dir).evict_stale_if_due()
@@ -508,7 +511,7 @@ class Portfolio(IrrMixin, ReprMixin):
 
     def simulate_benchmark(self, symbol, asset_type='stock', currency=None, currency_to: str=None, tickers_json: str=None, cache_dir: str=None, force_refresh: bool=False) -> Benchmark:
         """Simulates buying a stock/ETF/commodity/crypto - or a weighted basket of them - with
-        this portfolio's own day-by-day cash contributions, so the result's calculate_irr() is
+        this portfolio's own day-by-day cash contributions, so the result's IRR is
         directly comparable to this portfolio's own (see Benchmark, and
         Plot.benchmark_comparison_plot to overlay both).
 

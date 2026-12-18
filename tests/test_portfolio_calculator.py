@@ -39,10 +39,9 @@ def test_twr_column_is_set_at_construction_from_held_market_value(make_source_di
     assert twr.tolist()==pytest.approx(expected.tolist())
 
 
-def test_twr_column_survives_calculate_irr_and_resample(make_source_dir, make_tickers_json):
+def test_twr_column_survives_resample(make_source_dir, make_tickers_json):
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
     twr_last=portfolio.data[Portfolio.TWR_COLUMN].iloc[-1]
-    portfolio.calculate_irr()
     assert portfolio.portfolio[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
     resampled=portfolio.resample('ME')
     assert resampled[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
@@ -447,9 +446,10 @@ def test_force_refresh_ignores_the_cache(make_source_dir, make_tickers_json, cac
     assert len(mock_yfinance.call_log)>calls_after_first
 
 
-def test_calculate_irr_starts_at_zero_and_covers_every_row(make_source_dir, make_tickers_json):
+def test_irr_is_computed_at_construction_starts_at_zero_and_covers_every_row(make_source_dir, make_tickers_json):
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-    portfolio.calculate_irr()
+    # No calculate_irr() call: the constructor runs it, and .portfolio is .data itself.
+    assert portfolio.portfolio is portfolio.data
     irr=portfolio.portfolio[Portfolio.IRR_COLUMN]
     # Day 0's IRR is always exactly 0%: guess**0==1 regardless of whether Newton's method
     # converges on that first (degenerate, all-zero-cashflow) iteration.
@@ -471,7 +471,6 @@ def test_simulate_benchmark_mirrors_the_portfolios_own_cashflow_schedule(make_so
     # currency_to defaults to the portfolio's own, unasked.
     assert portfolio.currency_to=='usd'
 
-    benchmark.calculate_irr()
     assert Benchmark.IRR_COLUMN in benchmark.portfolio.columns
     assert benchmark.portfolio[Benchmark.IRR_COLUMN].iloc[0]==pytest.approx(0.0)
 
@@ -496,7 +495,6 @@ def test_simulate_benchmark_rejects_unknown_asset_type(make_source_dir, make_tic
 
 def test_calculate_money_earned_between_dates_matches_column_version(make_source_dir, make_tickers_json):
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-    portfolio.calculate_irr()  # populates self.portfolio, which the two methods below read from
     from datetime import datetime as dt
     single_value=portfolio.calculate_money_earned_between_dates(dt(2024, 1, 15), dt(2024, 6, 1))
     days_between=(dt(2024, 6, 1)-dt(2024, 1, 15)).days
@@ -510,11 +508,9 @@ def test_resample_is_case_insensitive(make_source_dir, make_tickers_json):
     # ('me'/'qe'/'ye') resamples identically to its upper-case ('ME'/'QE'/'YE') counterpart.
     for lower, upper in (('me', 'ME'), ('qe', 'QE'), ('ye', 'YE'), ('d', 'D'), ('w', 'W')):
         portfolio_lower=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-        portfolio_lower.calculate_irr()
         resampled_lower=portfolio_lower.resample(lower)
 
         portfolio_upper=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-        portfolio_upper.calculate_irr()
         resampled_upper=portfolio_upper.resample(upper)
 
         assert resampled_lower.index.equals(resampled_upper.index)

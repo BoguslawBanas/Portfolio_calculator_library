@@ -126,8 +126,10 @@ class CapitalInvestedMixin:
 
 class IrrMixin:
     """_irr_newton()/calculate_irr(): shared by Portfolio and Benchmark, both of which build a
-    self.data with Money_invested/Profit and want the same money-weighted IRR off it. Requires
-    the usual *_COLUMN class attributes (see Portfolio/Benchmark) on whatever inherits this."""
+    self.data with Money_invested/Profit and want the same money-weighted IRR off it. Both call
+    calculate_irr() at the end of their constructor, so the Irr column and self.portfolio always
+    exist. Requires the usual *_COLUMN class attributes (see Portfolio/Benchmark) on whatever
+    inherits this."""
 
     @staticmethod
     def _irr_newton(cashflows: list, guess: float, tol: float=1e-12, max_iter: int=10):
@@ -151,6 +153,9 @@ class IrrMixin:
         return r
 
     def calculate_irr(self):
+        """Adds the Irr column (cumulative %, not annualized) and Total_money to self.data and sets
+        self.portfolio to it (the same DataFrame, not a copy). Called by the constructor; calling it
+        again recomputes it and undoes a resample()."""
         dataframe=self.data
 
         # MONEY_INVESTED_COLUMN/PROFIT_COLUMN are Decimal (money) - their sum/difference is

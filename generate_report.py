@@ -348,11 +348,8 @@ def total_inflation_parts(parts: list, index: pd.Index) -> dict:
 
 
 def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dict:
-    """All the report's numbers in one dictionary. Calls portfolio.calculate_irr() if it has not been
-    computed yet (it adds columns to portfolio.data - normal library behaviour). inflation: an Inflation from
-    portfolio.simulate_inflation - adds the 'inflation' entry (compute_inflation's dictionary, None without it)."""
-    if Portfolio.IRR_COLUMN not in portfolio.data.columns:
-        portfolio.calculate_irr()
+    """All the report's numbers in one dictionary. inflation: an Inflation from portfolio.simulate_inflation - adds
+    the 'inflation' entry (compute_inflation's dictionary, None without it)."""
     data=portfolio.data
     if len(data)<2:
         raise ValueError("Portfel nie ma żadnych danych do raportu.")
@@ -413,10 +410,8 @@ def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dic
 
     bench_twr=None
     if benchmark is not None:
-        if not hasattr(benchmark, 'portfolio') or Portfolio.IRR_COLUMN not in benchmark.portfolio.columns:
-            benchmark.calculate_irr()
         bench_twr=_reindexed(benchmark.data[benchmark.TWR_COLUMN], data.index)
-        bench_irr=_reindexed(benchmark.portfolio[benchmark.IRR_COLUMN], data.index)
+        bench_irr=_reindexed(benchmark.data[benchmark.IRR_COLUMN], data.index)
         bench_profit=_reindexed(benchmark.data[benchmark.PROFIT_COLUMN], data.index)
         summary['benchmark']=dict(twr=bench_twr, irr=bench_irr, profit=bench_profit)
     if inflation is not None:
