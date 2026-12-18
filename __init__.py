@@ -18,6 +18,7 @@ from .price_source_library import PriceSource
 from .concurrency_library import Concurrency
 from .bank_account_calculator_library import BankAccount
 from .benchmark_calculator_library import Benchmark
+from .inflation_calculator_library import Inflation
 
 __all__=[
     'Portfolio',
@@ -33,4 +34,5 @@ __all__=[
     'Concurrency',
     'BankAccount',
     'Benchmark',
+    'Inflation',
 ]

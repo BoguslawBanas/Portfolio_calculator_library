@@ -13,6 +13,10 @@ or file layout.
   one page at the end of the report instead of one in each portfolio's section.
 
 ### Added
+- `Inflation` (`inflation_calculator_library.py`) and `Portfolio.simulate_inflation(index_file)`: the
+  portfolio's own day-by-day contributions growing only with a monthly CPI index (a CSV of `date`
+  as `MM-YYYY` and `index`, interpolated daily between the 15th of each month). It ends at the last
+  day the index covers. Same `Money_invested`/`Profit`/`Twr` columns as `Benchmark`.
 - `generate_report.py`: the advanced report's "Performance by period" page has a quarterly profit
   chart in the report currency, under the quarterly TWR chart (with the benchmark's bars when one
   is given). New text `periods.quarterly_profit` in every language file.
