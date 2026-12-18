@@ -115,6 +115,7 @@
     "share_of_current_value": "part de la valeur actuelle",
     "largest_currency": "Devise principale",
     "quote_currency": "{top_currency} (devise de cotation)",
+    "quote_currency_without_bank": "{top_currency}, hors comptes bancaires",
     "no_data_2": "aucune donnée",
     "concentration": "Concentration"
   },
@@ -139,7 +140,10 @@
     "results_by_calendar_year": "Résultats par année civile",
     "net_contributions": "Apports nets ({currency})",
     "ytd": " (cumul annuel)",
-    "showing_the_last_years_of": "Affichage des {value} dernières années sur {rows_count}."
+    "showing_the_last_years_of": "Affichage des {value} dernières années sur {rows_count}.",
+    "inflation_cpi": "Inflation (IPC)",
+    "real_return_line": "Après inflation, jusqu'au {end:%Y-%m-%d} : inflation {inflation}, rendement réel {real}{annual}",
+    "real_per_year": " ({rate} par an)"
   },
   "income_costs": {
     "income_contributions_and_costs": "Revenus, apports et coûts",
@@ -181,6 +185,7 @@
     "contrib": "Apports",
     "diff": "Écart",
     "quarterly_return_twr": "Rendement trimestriel, TWR (%)",
+    "quarterly_profit": "Profit trimestriel ({currency})",
     "contribution_of_parts_to_cumulative": "Contribution des parties au gain cumulé ({currency})"
   },
   "transactions": {
@@ -267,6 +272,28 @@
     "measure": "Mesure",
     "portfolio_profit_advantage": "Avantage de gain du portefeuille ({currency})",
     "weekly_returns": "Rendements hebdomadaires (%)"
+  },
+  "inflation": {
+    "comparison_with_inflation": "Comparaison avec l'inflation",
+    "known_until": "Comparaison du {start:%Y-%m-%d} au {end:%Y-%m-%d}, dernier jour couvert par l'indice des prix que vous avez fourni ; les jours suivants ne sont pas inclus.",
+    "inflation_in_the_period": "Inflation sur la période",
+    "per_year": "{rate} par an",
+    "same_period": "Même période",
+    "portfolio_twr": "TWR du portefeuille",
+    "real_return": "Rendement réel",
+    "twr_after_inflation": "TWR après inflation",
+    "profit_above_inflation": "Gain au-dessus de l'inflation",
+    "portfolio_minus_profit_to_keep_up": "Gain du portefeuille moins le gain nécessaire pour suivre l'inflation",
+    "profit_to_keep_up": "Gain pour suivre l'inflation",
+    "same_deposits_with_inflation": "Mêmes versements augmentant avec l'inflation",
+    "months_beating_inflation": "Mois battant l'inflation",
+    "x_of_y": "{count} sur {total}",
+    "months_twr_above_prices": "Mois où le TWR dépasse la hausse des prix",
+    "real_return_chart": "Rendement réel : TWR après inflation (%)",
+    "profit_chart": "Gain et gain nécessaire pour suivre l'inflation ({currency})",
+    "results_by_year": "Résultats par année civile, après inflation",
+    "inflation": "Inflation",
+    "above_inflation": "Au-dessus de l'inflation ({currency})"
   },
   "parts_overview": {
     "part_comparison": "Comparaison des parties",
@@ -370,6 +397,8 @@
     "partial_sales_are_settled_at": "Les ventes partielles sont réglées au prix de revient moyen. Ce rapport n'est pas un document fiscal.",
     "commodities_cost_is_the_amount": "Matières premières : le coût est le montant payé au négociant, la valorisation se fait au prix du marché – la marge est une perte le jour de l'achat.",
     "prices_come_from_yfinance_and": "Les cours proviennent de yfinance et peuvent contenir des erreurs ou des lacunes.",
-    "past_performance_does_not_guarantee": "Les performances passées ne garantissent pas les résultats futurs."
+    "past_performance_does_not_guarantee": "Les performances passées ne garantissent pas les résultats futurs.",
+    "real_return": "Rendement réel : (1 + TWR) / (1 + inflation) - 1 sur la même période ; l'inflation est la variation de l'indice des prix fourni, aux mêmes dates.",
+    "profit_to_keep_up": "Gain pour suivre l'inflation : les mêmes versements et retraits, augmentant uniquement avec l'indice des prix. Le gain au-dessus de l'inflation est le gain du portefeuille moins ce montant."
   }
 }

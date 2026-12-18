@@ -16,6 +16,7 @@ from .commodity_calculator_library import Commodity
 from .crypto_calculator_library import Crypto
 from .bank_account_calculator_library import BankAccount
 from .benchmark_calculator_library import Benchmark
+from .inflation_calculator_library import Inflation
 from .cache_library import DiskCache
 from .concurrency_library import Concurrency
 from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent
@@ -544,6 +545,17 @@ class Portfolio(IrrMixin, ReprMixin):
         # Profit from that), so the day-by-day cash-flow schedule is handed over as float here.
         contributions=self.data[self.MONEY_INVESTED_COLUMN].diff().fillna(Decimal('0')).astype(float)
         return Benchmark(contributions, tickers, currency=currencies, currency_to=currency_to or self.currency_to, cache_dir=cache_dir, force_refresh=force_refresh)
+
+    def simulate_inflation(self, index_file: str) -> Inflation:
+        """What this portfolio's own day-by-day cash contributions would have become if they had
+        only kept up with prices: the same contributions as simulate_benchmark's, growing exactly
+        with the consumer price index in index_file (see Inflation for the file and how the result
+        ends where the index does). Its Profit is the profit the portfolio needed to keep its
+        purchasing power, so this portfolio's Profit minus it is what it earned beyond inflation.
+        The index must be that of the currency the portfolio is in (currency_to)."""
+        # Float for the same reason as in simulate_benchmark: Inflation's contributions contract.
+        contributions=self.data[self.MONEY_INVESTED_COLUMN].diff().fillna(Decimal('0')).astype(float)
+        return Inflation(contributions, index_file)
 
     @classmethod
     def _resolve_benchmark_symbol(cls, symbol: str, asset_type: str, tickers_json: str=None) -> tuple:

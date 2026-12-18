@@ -125,6 +125,7 @@
     "share_of_current_value": "占当前价值的比例",
     "largest_currency": "最大币种",
     "quote_currency": "{top_currency} (计价币种)",
+    "quote_currency_without_bank": "{top_currency}，不含银行账户",
     "no_data_2": "无数据",
     "concentration": "集中度"
   },
@@ -149,7 +150,10 @@
     "results_by_calendar_year": "按日历年度的结果",
     "net_contributions": "净投入 ({currency})",
     "ytd": " (年初至今)",
-    "showing_the_last_years_of": "显示最近 {value} 年，共 {rows_count} 年。"
+    "showing_the_last_years_of": "显示最近 {value} 年，共 {rows_count} 年。",
+    "inflation_cpi": "通胀 (CPI)",
+    "real_return_line": "扣除通胀后，截至 {end:%Y-%m-%d}：通胀 {inflation}，实际收益率 {real}{annual}",
+    "real_per_year": "（每年 {rate}）"
   },
   "income_costs": {
     "income_contributions_and_costs": "收入、投入与成本",
@@ -191,6 +195,7 @@
     "contrib": "投入",
     "diff": "差异",
     "quarterly_return_twr": "季度收益率，TWR (%)",
+    "quarterly_profit": "季度利润（{currency}）",
     "contribution_of_parts_to_cumulative": "各部分对累计收益的贡献 ({currency})"
   },
   "transactions": {
@@ -277,6 +282,28 @@
     "measure": "指标",
     "portfolio_profit_advantage": "组合的收益优势 ({currency})",
     "weekly_returns": "周收益率 (%)"
+  },
+  "inflation": {
+    "comparison_with_inflation": "与通胀的比较",
+    "known_until": "比较区间为 {start:%Y-%m-%d} 至 {end:%Y-%m-%d}，即您提供的 CPI 指数覆盖的最后一天；之后的日期不计入。",
+    "inflation_in_the_period": "期间通胀",
+    "per_year": "每年 {rate}",
+    "same_period": "同一期间",
+    "portfolio_twr": "投资组合 TWR",
+    "real_return": "实际收益率",
+    "twr_after_inflation": "扣除通胀后的 TWR",
+    "profit_above_inflation": "超过通胀的收益",
+    "portfolio_minus_profit_to_keep_up": "投资组合收益减去跑平通胀所需的收益",
+    "profit_to_keep_up": "跑平通胀所需的收益",
+    "same_deposits_with_inflation": "相同的投入随通胀增长",
+    "months_beating_inflation": "跑赢通胀的月份",
+    "x_of_y": "{count} / {total}",
+    "months_twr_above_prices": "TWR 高于物价涨幅的月份",
+    "real_return_chart": "实际收益率：扣除通胀后的 TWR (%)",
+    "profit_chart": "收益与跑平通胀所需的收益 ({currency})",
+    "results_by_year": "按日历年度的结果（扣除通胀后）",
+    "inflation": "通胀",
+    "above_inflation": "超过通胀 ({currency})"
   },
   "parts_overview": {
     "part_comparison": "各部分对比",
@@ -380,6 +407,8 @@
     "partial_sales_are_settled_at": "部分卖出按平均成本基准结算。本报告不是税务文件。",
     "commodities_cost_is_the_amount": "大宗商品：成本是支付给经销商的金额，估值按市场价格 - 加价部分在买入当天表现为亏损。",
     "prices_come_from_yfinance_and": "价格来自 yfinance，可能存在错误或缺失。",
-    "past_performance_does_not_guarantee": "过往业绩不代表未来表现。"
+    "past_performance_does_not_guarantee": "过往业绩不代表未来表现。",
+    "real_return": "实际收益率：同一期间内 (1 + TWR) / (1 + 通胀) - 1；通胀为您提供的 CPI 指数在相同日期的变化。",
+    "profit_to_keep_up": "跑平通胀所需的收益：相同的存入与取出，仅随 CPI 增长。超过通胀的收益等于投资组合收益减去该数额。"
   }
 }

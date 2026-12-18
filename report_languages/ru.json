@@ -115,6 +115,7 @@
     "share_of_current_value": "доля текущей стоимости",
     "largest_currency": "Главная валюта",
     "quote_currency": "{top_currency} (валюта котировки)",
+    "quote_currency_without_bank": "{top_currency}, без банковских счетов",
     "no_data_2": "нет данных",
     "concentration": "Концентрация"
   },
@@ -139,7 +140,10 @@
     "results_by_calendar_year": "Результаты по календарным годам",
     "net_contributions": "Чистые взносы ({currency})",
     "ytd": " (с начала года)",
-    "showing_the_last_years_of": "Показаны последние годы: {value} из {rows_count}."
+    "showing_the_last_years_of": "Показаны последние годы: {value} из {rows_count}.",
+    "inflation_cpi": "Инфляция (ИПЦ)",
+    "real_return_line": "После инфляции, по {end:%Y-%m-%d}: инфляция {inflation}, реальная доходность {real}{annual}",
+    "real_per_year": " ({rate} в год)"
   },
   "income_costs": {
     "income_contributions_and_costs": "Доходы, взносы и затраты",
@@ -181,6 +185,7 @@
     "contrib": "Взносы",
     "diff": "Разница",
     "quarterly_return_twr": "Квартальная доходность, TWR (%)",
+    "quarterly_profit": "Квартальная прибыль ({currency})",
     "contribution_of_parts_to_cumulative": "Вклад частей в накопленную прибыль ({currency})"
   },
   "transactions": {
@@ -267,6 +272,28 @@
     "measure": "Показатель",
     "portfolio_profit_advantage": "Преимущество портфеля по прибыли ({currency})",
     "weekly_returns": "Недельная доходность (%)"
+  },
+  "inflation": {
+    "comparison_with_inflation": "Сравнение с инфляцией",
+    "known_until": "Сравнение с {start:%Y-%m-%d} по {end:%Y-%m-%d} - последний день, охваченный предоставленным индексом ИПЦ; более поздние дни не учитываются.",
+    "inflation_in_the_period": "Инфляция за период",
+    "per_year": "{rate} в год",
+    "same_period": "Тот же период",
+    "portfolio_twr": "TWR портфеля",
+    "real_return": "Реальная доходность",
+    "twr_after_inflation": "TWR после инфляции",
+    "profit_above_inflation": "Прибыль сверх инфляции",
+    "portfolio_minus_profit_to_keep_up": "Прибыль портфеля минус прибыль, нужная, чтобы не отстать от инфляции",
+    "profit_to_keep_up": "Прибыль, чтобы не отстать от инфляции",
+    "same_deposits_with_inflation": "Те же взносы, растущие вместе с инфляцией",
+    "months_beating_inflation": "Месяцы лучше инфляции",
+    "x_of_y": "{count} из {total}",
+    "months_twr_above_prices": "Месяцы, когда TWR выше роста цен",
+    "real_return_chart": "Реальная доходность: TWR после инфляции (%)",
+    "profit_chart": "Прибыль и прибыль, нужная, чтобы не отстать от инфляции ({currency})",
+    "results_by_year": "Результаты по календарным годам, после инфляции",
+    "inflation": "Инфляция",
+    "above_inflation": "Сверх инфляции ({currency})"
   },
   "parts_overview": {
     "part_comparison": "Сравнение частей",
@@ -370,6 +397,8 @@
     "partial_sales_are_settled_at": "Частичные продажи рассчитываются по средней базовой стоимости. Отчёт не является налоговым документом.",
     "commodities_cost_is_the_amount": "Сырьевые товары: затраты – это сумма, уплаченная дилеру, оценка идёт по рыночной цене – маржа является убытком в день покупки.",
     "prices_come_from_yfinance_and": "Цены берутся из yfinance и могут содержать ошибки или пропуски.",
-    "past_performance_does_not_guarantee": "Прошлые результаты не гарантируют будущих."
+    "past_performance_does_not_guarantee": "Прошлые результаты не гарантируют будущих.",
+    "real_return": "Реальная доходность: (1 + TWR) / (1 + инфляция) - 1 за тот же период; инфляция - это изменение предоставленного индекса ИПЦ в те же дни.",
+    "profit_to_keep_up": "Прибыль, чтобы не отстать от инфляции: те же взносы и выводы, растущие только вместе с ИПЦ. Прибыль сверх инфляции - это прибыль портфеля за вычетом этой суммы."
   }
 }

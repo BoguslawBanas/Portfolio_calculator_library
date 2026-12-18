@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [0.6.3] - 2026-12-18
+
+### Changed
+- `generate_report.py`: in an advanced report of several portfolios, "Methodology and glossary" is
+  one page at the end of the report instead of one in each portfolio's section.
+
+### Added
+- `Inflation` (`inflation_calculator_library.py`) and `Portfolio.simulate_inflation(index_file)`: the
+  portfolio's own day-by-day contributions growing only with a monthly CPI index (a CSV of `date`
+  as `MM-YYYY` and `index`, interpolated daily between the 15th of each month). It ends at the last
+  day the index covers. Same `Money_invested`/`Profit`/`Twr` columns as `Benchmark`.
+- `generate_report.py`: comparison with inflation. `build_report(..., inflation=...)` (`--inflation
+  FILE`, the `inflation` key of a `--portfolio` file; `{name: Inflation}` for several portfolios)
+  adds an inflation line to the return and profit charts, an "Inflation" column in the yearly table,
+  the real return on the performance page and, in the advanced version, a "Comparison with
+  inflation" page and two lines of methodology. New texts `performance.inflation_cpi`/
+  `real_return_line`/`real_per_year`, the `inflation` section and `methodology.real_return`/
+  `profit_to_keep_up` in every language file.
+- `generate_report.py`: the advanced report's "Performance by period" page has a quarterly profit
+  chart in the report currency, under the quarterly TWR chart (with the benchmark's bars when one
+  is given). New text `periods.quarterly_profit` in every language file.
+
+### Fixed
+- `generate_report.py`: the quarter labels of the quarterly charts no longer run into each other
+  over a long history.
+- `generate_report.py`: the "Concentration" heading no longer overlaps a long legend of the
+  instrument chart.
+- `generate_report.py`: the "Largest currency" card now agrees with the currency chart. It divided
+  by the whole portfolio value, bank accounts included, though they have no currency; its caption
+  says when they are left out (new text `structure.quote_currency_without_bank`).
+
 ## [0.6.2] - 2026-12-11
 
 ### Added

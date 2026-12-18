@@ -7,11 +7,12 @@ The report (A4) comes in two versions: simple (detail='simple', the default) and
   1. Summary           - value, profit, TWR, IRR, profit breakdown, max drawdown, value and profit charts.
   2. Structure         - allocation by asset type, currency and instrument, and profit per instrument.
   3. Positions         - a table of every instrument (value, share, profit, return); continues over further pages.
-  4. Performance       - TWR/IRR over time (optionally vs a benchmark), drawdowns, a monthly return heatmap, a yearly table.
+  4. Performance       - TWR/IRR over time (optionally vs a benchmark and inflation), drawdowns, a monthly return heatmap, a yearly table.
   5. Income and costs  - net contributions, dividends, realized vs unrealized profit, TER and explanations.
 
 The advanced version adds after them: results by period and month by month, risk and drawdown
-analysis, a comparison with the benchmark (when given), a comparison of parts (named groups of
+analysis, a comparison with the benchmark (when given) and with inflation (when a CPI index file is given,
+see --inflation below), a comparison of parts (named groups of
 directories, see --source below) and a page for each of them, stock/ETF prices with transactions,
 income details, the transaction history and the
 methodology (the price pages download data from yfinance).
@@ -41,6 +42,8 @@ imported; a folder with another name needs the package installed instead):
 
     Advanced version: add --detail advanced (optionally --risk-free 5.0, --no-price-charts).
     Report in Polish: add --language pl (the default is English).
+    Comparison with inflation: add --inflation cpi.csv - a monthly CPI index (columns date as MM-YYYY and index,
+    see inflation_calculator_library) of the report currency, from the month of the first deposit.
 
 Usage from code:
 
@@ -48,6 +51,7 @@ Usage from code:
     from generate_report import build_report
     portfolio = Portfolio({"broker": {"data/stocks": "stock"}}, tickers_json="tickers.json", currency_to="usd")
     build_report(portfolio, "report.pdf", benchmark=portfolio.simulate_benchmark("SPY"), benchmark_name="SPY")
+    build_report(portfolio, "report_cpi.pdf", inflation=portfolio.simulate_inflation("cpi.csv"))
     build_report(portfolio, "report_advanced.pdf", detail="advanced", cache_dir=".portfolio_cache")
     build_report(portfolio, "report_pl.pdf", language="pl")
 """
@@ -85,7 +89,7 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter
 
 from Portfolio_calculator_library import (
-    BankAccount, Commodity, Crypto, Currency, DiskCache, Portfolio, PolishRetailBonds, PriceSource, Stock,
+    BankAccount, Commodity, Crypto, Currency, DiskCache, Inflation, Portfolio, PolishRetailBonds, PriceSource, Stock,
 )
 from Portfolio_calculator_library.calculator_mixins import IrrMixin, twr_percent
 from Portfolio_calculator_library.plot_library import CATEGORICAL_COLORS, COLOR_GOOD, COLOR_CRITICAL, COLOR_OTHER
@@ -118,7 +122,7 @@ DETAIL_SIMPLE='simple'
 DETAIL_ADVANCED='advanced'
 DETAIL_LEVELS=(DETAIL_SIMPLE, DETAIL_ADVANCED)
 # Keys of a --portfolio JSON file (the command line).
-PORTFOLIO_CONFIG_KEYS=('sources', 'tickers', 'ter', 'commodity_tickers', 'crypto_tickers', 'benchmark', 'benchmark_type')
+PORTFOLIO_CONFIG_KEYS=('sources', 'tickers', 'ter', 'commodity_tickers', 'crypto_tickers', 'benchmark', 'benchmark_type', 'inflation')
 # The language files: LANGUAGES_DIR/<code>.json (see "Report language" below).
 LANGUAGES_DIR=Path(__file__).resolve().parent/'report_languages'
 DEFAULT_LANGUAGE='en'
@@ -289,9 +293,64 @@ def _reindexed(series: pd.Series, index: pd.Index) -> pd.Series:
     return series.astype(float).reindex(index).ffill().fillna(0.0)
 
 
-def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
+def inflation_parts(inflation, index: pd.Index) -> dict:
+    """One Inflation laid on the report's daily index: its price level and its profit (NaN where it has no figure -
+    before its first day, and after the day its CPI index ends) and that last day. compute_inflation takes these."""
+    data=inflation.data
+    return dict(cpi=data[Inflation.CPI_COLUMN].reindex(index), profit=data[Inflation.PROFIT_COLUMN].astype(float).reindex(index),
+                end=inflation.end)
+
+
+def compute_inflation(series: dict, parts: dict, start) -> dict:
+    """The comparison with inflation, from a summary's series and inflation_parts (of one Inflation, or of several summed
+    for a total). It runs to the last day the CPI index covers (`end`); later days have NaN. Real return is
+    (1 + TWR) / (1 + inflation) - 1 over the same days; the profit to keep up is what the same deposits would have gained
+    growing only with CPI (Inflation.Profit), and the profit above inflation is the portfolio's profit minus it."""
+    index=series['twr'].index
+    end=min(parts['end'], index[-1])
+    active=np.flatnonzero((series['money_invested']!=0).to_numpy())
+    base=index[active[0]] if len(active) else index[0]
+
+    cpi=parts['cpi'].where(index<=end)
+    twr=pd.Series(np.where(index<base, 0.0, (cpi/cpi.loc[base]-1.0)*100.0), index=index).where(cpi.notna())
+    real=((1.0+series['twr']/100.0)/(1.0+twr/100.0)-1.0)*100.0
+    profit=parts['profit'].where(index<=end)
+    excess=series['profit']-profit
+
+    # Months (up to `end`, the last of them partial) in which the portfolio's TWR was above the rise in prices.
+    window=index<=end
+    portfolio_months=(1.0+series['twr'][window]/100.0).resample('ME').last()
+    inflation_months=(1.0+twr[window]/100.0).resample('ME').last()
+    portfolio_change=portfolio_months/portfolio_months.shift(1).fillna(1.0)-1.0
+    inflation_change=inflation_months/inflation_months.shift(1).fillna(1.0)-1.0
+
+    days=(end-start).days
+    total=float(twr.loc[end])
+    real_total=float(real.loc[end])
+    return dict(
+        end=end, twr=twr, real_twr=real, profit=profit, excess_profit=excess,
+        total=total, annual=_annualized(total, days),
+        portfolio_twr=float(series['twr'].loc[end]), portfolio_twr_annual=_annualized(float(series['twr'].loc[end]), days),
+        real_total=real_total, real_annual=_annualized(real_total, days),
+        profit_end=float(profit.loc[end]), excess_end=float(excess.loc[end]),
+        months_beating=int((portfolio_change>inflation_change).sum()), months_total=len(portfolio_change),
+    )
+
+
+def total_inflation_parts(parts: list, index: pd.Index) -> dict:
+    """inflation_parts of several portfolios summed into one, for the total: the price level is the same CPI, the profit
+    the sum (0 before a portfolio's first day, its last value after its own end), the end the earliest of them."""
+    cpi=parts[0]['cpi']
+    for item in parts[1:]:
+        cpi=cpi.combine_first(item['cpi'])
+    profit=sum(item['profit'].ffill().fillna(0.0) for item in parts)
+    return dict(cpi=cpi, profit=profit.reindex(index), end=min(item['end'] for item in parts))
+
+
+def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dict:
     """All the report's numbers in one dictionary. Calls portfolio.calculate_irr() if it has not been
-    computed yet (it adds columns to portfolio.data - normal library behaviour)."""
+    computed yet (it adds columns to portfolio.data - normal library behaviour). inflation: an Inflation from
+    portfolio.simulate_inflation - adds the 'inflation' entry (compute_inflation's dictionary, None without it)."""
     if Portfolio.IRR_COLUMN not in portfolio.data.columns:
         portfolio.calculate_irr()
     data=portfolio.data
@@ -349,10 +408,10 @@ def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
         asset_type_values=_value_by_asset_type(portfolio.sources_by_directory.values()),
         positions=build_positions(portfolio),
         commodity_buy_days=_commodity_buy_days(data.index, portfolio.sources_by_directory.values()),
-        benchmark=None,
+        benchmark=None, inflation=None,
     )
-    summary['yearly']=build_yearly_table(data.index, summary['series'], None)
 
+    bench_twr=None
     if benchmark is not None:
         if not hasattr(benchmark, 'portfolio') or Portfolio.IRR_COLUMN not in benchmark.portfolio.columns:
             benchmark.calculate_irr()
@@ -360,7 +419,10 @@ def compute_summary(portfolio: Portfolio, benchmark=None) -> dict:
         bench_irr=_reindexed(benchmark.portfolio[benchmark.IRR_COLUMN], data.index)
         bench_profit=_reindexed(benchmark.data[benchmark.PROFIT_COLUMN], data.index)
         summary['benchmark']=dict(twr=bench_twr, irr=bench_irr, profit=bench_profit)
-        summary['yearly']=build_yearly_table(data.index, summary['series'], bench_twr)
+    if inflation is not None:
+        summary['inflation']=compute_inflation(summary['series'], inflation_parts(inflation, data.index), start)
+    summary['yearly']=build_yearly_table(data.index, summary['series'], bench_twr,
+                                         None if inflation is None else summary['inflation']['twr'])
     return summary
 
 
@@ -468,9 +530,13 @@ def build_positions(portfolio: Portfolio) -> list:
     return rows
 
 
-def build_yearly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr) -> list:
-    """A row per calendar year: end value, net contributions, profit and the year's TWR (+ benchmark TWR)."""
+def build_yearly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr, inflation_twr=None) -> list:
+    """A row per calendar year: end value, net contributions, profit and the year's TWR (+ benchmark TWR and the
+    inflation of the year). inflation_twr (compute_inflation's 'twr') stops at the last day the CPI index covers,
+    so its last value carries on: the inflation of a year that is not covered to its end is the part known."""
     rows=list()
+    if inflation_twr is not None:
+        inflation_twr=inflation_twr.ffill().fillna(0.0)
     first_real_year=index[1].year
     for year in sorted(set(index.year)):
         if year<first_real_year:
@@ -490,13 +556,52 @@ def build_yearly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr) -> 
             net_contributions=at(series['money_invested'], end)-at(series['money_invested'], start),
             profit=at(series['profit'], end)-at(series['profit'], start),
             twr=(twr_end/twr_start-1.0)*100.0 if twr_start>0 else 0.0,
-            benchmark_twr=None,
+            benchmark_twr=None, inflation=None,
         )
         if benchmark_twr is not None:
             b_end=1.0+at(benchmark_twr, end)/100.0
             b_start=1.0+at(benchmark_twr, start)/100.0
             row['benchmark_twr']=(b_end/b_start-1.0)*100.0 if b_start>0 else 0.0
+        if inflation_twr is not None:
+            i_end=1.0+at(inflation_twr, end)/100.0
+            i_start=1.0+at(inflation_twr, start)/100.0
+            row['inflation']=(i_end/i_start-1.0)*100.0 if i_start>0 else 0.0
         rows.append(row)
+    return rows
+
+
+def build_inflation_table(index: pd.DatetimeIndex, series: dict, inflation: dict) -> list:
+    """A row per calendar year of the comparison with inflation, up to the last day the CPI index covers: the
+    portfolio's TWR, inflation and real return of the year over the same days, and the year's profit and profit
+    above inflation. `partial` marks a year that is not covered to its end."""
+    rows=list()
+    end=inflation['end']
+    twr=series['twr']
+    prices=inflation['twr'].ffill().fillna(0.0)
+    excess=inflation['excess_profit'].ffill().fillna(0.0)
+    first_real_year=index[1].year
+
+    def at(values, date):
+        return float(values.loc[date]) if date is not None else 0.0
+
+    for year in sorted(set(index.year)):
+        if year<first_real_year:
+            continue
+        covered=index[(index.year==year) & (index<=end)]
+        if len(covered)==0:
+            continue
+        last=covered[-1]
+        earlier=index[index.year<year]
+        first=earlier[-1] if len(earlier) else None
+        portfolio_change=(1.0+at(twr, last)/100.0)/(1.0+at(twr, first)/100.0)-1.0
+        inflation_change=(1.0+at(prices, last)/100.0)/(1.0+at(prices, first)/100.0)-1.0
+        rows.append(dict(
+            year=year, partial=last!=index[index.year==year][-1] or year==index[-1].year,
+            twr=portfolio_change*100.0, inflation=inflation_change*100.0,
+            real=((1.0+portfolio_change)/(1.0+inflation_change)-1.0)*100.0,
+            profit=at(series['profit'], last)-at(series['profit'], first),
+            excess=at(excess, last)-at(excess, first),
+        ))
     return rows
 
 
@@ -795,9 +900,12 @@ def draw_value_chart(fig, series: dict, rect: tuple):
     ax.legend(loc='upper left', fontsize=7.5, frameon=False)
 
 
-def draw_profit_chart(fig, series: dict, benchmark_profit, benchmark_label: str, rect: tuple, label: str, by_portfolio: dict=None):
+def draw_profit_chart(fig, series: dict, benchmark_profit, benchmark_label: str, rect: tuple, label: str, by_portfolio: dict=None,
+                      inflation_profit=None):
     """Cumulative total profit with the benchmark's (if any) dashed. by_portfolio ({name: profit series}) adds
-    a thin line for each portfolio under the total one - the total page of a multi-portfolio report."""
+    a thin line for each portfolio under the total one - the total page of a multi-portfolio report.
+    inflation_profit (compute_inflation's 'profit') adds the profit that only keeping up with inflation would
+    have given, dotted, up to the last day the CPI index covers."""
     ax=add_axes(fig, *rect)
     style_axes(ax, t('summary.cumulative_total_profit_realized_unrealized'))
     ax.plot(series['profit'].index, series['profit'], color=CATEGORICAL_COLORS[0], lw=1.6, label=label)
@@ -807,6 +915,8 @@ def draw_profit_chart(fig, series: dict, benchmark_profit, benchmark_label: str,
         ax.plot(profit.index, profit, color=CATEGORICAL_COLORS[number%len(CATEGORICAL_COLORS)], lw=1.0, label=name)
     if benchmark_profit is not None:
         ax.plot(series['profit'].index, benchmark_profit, color=CATEGORICAL_COLORS[2], lw=1.3, ls='--', label=benchmark_label)
+    if inflation_profit is not None:
+        ax.plot(series['profit'].index, inflation_profit, color=MUTED, lw=1.2, ls=':', label=t('inflation.same_deposits_with_inflation'))
     ax.axhline(0, color=GRID, lw=1)
     date_axis(ax)
     number_axis(ax)
@@ -824,8 +934,10 @@ def page_summary(summary: dict, title: str, benchmark_name: str) -> plt.Figure:
     series=summary['series']
     draw_value_chart(fig, series, (0.11, 0.425, 0.83, 0.23))
     benchmark=summary['benchmark']
+    inflation=summary['inflation']
     draw_profit_chart(fig, series, benchmark['profit'] if benchmark is not None else None,
-                      t('summary.same_contributions', benchmark_name=benchmark_name), (0.11, 0.085, 0.83, 0.265), t('common.portfolio'))
+                      t('summary.same_contributions', benchmark_name=benchmark_name), (0.11, 0.085, 0.83, 0.265), t('common.portfolio'),
+                      inflation_profit=inflation['profit'] if inflation is not None else None)
     return fig
 
 
@@ -860,8 +972,10 @@ def page_total(total: dict, summaries: dict, title: str) -> plt.Figure:
     series=total['series']
     draw_value_chart(fig, series, (0.11, low+height+0.05, 0.83, height))
     benchmark=total['benchmark']
+    inflation=total['inflation']
     draw_profit_chart(fig, series, benchmark['profit'] if benchmark is not None else None, t('total.benchmarks_same_contributions'),
-                      (0.11, low, 0.83, height), t('common.total'), total['profit_by_portfolio'])
+                      (0.11, low, 0.83, height), t('common.total'), total['profit_by_portfolio'],
+                      inflation_profit=inflation['profit'] if inflation is not None else None)
     return fig
 
 
@@ -904,21 +1018,24 @@ def page_structure(summary: dict, portfolio: Portfolio) -> plt.Figure:
     open_positions=sorted((row for row in summary['positions'] if row['value']>0), key=lambda row: row['value'], reverse=True)
     closed_count=len(summary['positions'])-len(open_positions)
     top_currency=max(by_currency.items(), key=lambda pair: pair[1]) if by_currency else None
-    total=summary['current_value']
+    # Shares of what the currency chart shows: bank accounts have no currency and are in neither.
+    currency_total=sum(by_currency.values())
+    currency_key='structure.quote_currency' if summary['current_value']-currency_total<0.01 else 'structure.quote_currency_without_bank'
     cards=[
         (t('structure.open_positions'), str(len(open_positions)), t('structure.closed_redeemed', closed_count=closed_count)),
         (t('structure.largest_position'), fmt_pct(open_positions[0]['share'], 1) if open_positions else '–',
          open_positions[0]['key'] if open_positions else t('structure.no_open_positions')),
         (t('structure.three_largest_positions'), fmt_pct(sum(row['share'] for row in open_positions[:3]), 1) if open_positions else '–',
          t('structure.share_of_current_value')),
-        (t('structure.largest_currency'), fmt_pct(top_currency[1]/total*100.0, 1) if top_currency and total else '–',
-         t('structure.quote_currency', top_currency=top_currency[0]) if top_currency else t('structure.no_data_2')),
+        (t('structure.largest_currency'), fmt_pct(top_currency[1]/currency_total*100.0, 1) if top_currency and currency_total else '–',
+         t(currency_key, top_currency=top_currency[0]) if top_currency else t('structure.no_data_2')),
     ]
     gap=0.014
     card_width=(CONTENT_WIDTH-3*gap)/4
-    canvas.text(MARGIN, 0.205, t('structure.concentration'), fontsize=9.5, fontweight='bold', color=INK, va='center')
+    # Low enough to stay clear of a full legend (7 entries) under the instrument chart.
+    canvas.text(MARGIN, 0.168, t('structure.concentration'), fontsize=9.5, fontweight='bold', color=INK, va='center')
     for number, (label, value, sub) in enumerate(cards):
-        draw_card(canvas, MARGIN+number*(card_width+gap), 0.095, card_width, 0.08, label, value, sub)
+        draw_card(canvas, MARGIN+number*(card_width+gap), 0.06, card_width, 0.08, label, value, sub)
     return fig
 
 
@@ -989,14 +1106,22 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
         bench_profit=fmt_money(float(benchmark['profit'].iloc[-1]), currency, 0, True)
         line+=t('performance.twr_irr_profit', benchmark_name=benchmark_name, bench_twr=bench_twr, bench_irr=bench_irr, bench_profit=bench_profit)
     edge_text(canvas, MARGIN, 0.925, line, fontsize=7.6, color=MUTED, va='center')
+    inflation=summary['inflation']
+    if inflation is not None:
+        # Compared to the same day as the inflation (the last one its CPI index covers), not to the end of the report.
+        annual=t('performance.real_per_year', rate=fmt_pct(inflation['real_annual'], 2, True)) if inflation['real_annual'] is not None else ''
+        edge_text(canvas, MARGIN, 0.905, t('performance.real_return_line', end=inflation['end'], inflation=fmt_pct(inflation['total'], 2),
+                                           real=fmt_pct(inflation['real_total'], 2, True), annual=annual), fontsize=7.6, color=MUTED, va='center')
 
-    ax=add_axes(fig, 0.11, 0.715, 0.83, 0.17)
+    ax=add_axes(fig, 0.11, 0.715, 0.83, 0.15 if inflation is not None else 0.17)
     style_axes(ax, t('performance.cumulative_return'))
     ax.plot(series['twr'].index, series['twr'], color=CATEGORICAL_COLORS[0], lw=1.6, label=t('performance.portfolio_twr'))
     ax.plot(series['irr'].index, series['irr'], color=CATEGORICAL_COLORS[1], lw=1.3, label=t('performance.portfolio_irr'))
     if benchmark is not None:
         ax.plot(series['twr'].index, benchmark['twr'], color=CATEGORICAL_COLORS[0], lw=1.2, ls='--', alpha=0.8, label=f'TWR {benchmark_name}')
         ax.plot(series['irr'].index, benchmark['irr'], color=CATEGORICAL_COLORS[1], lw=1.2, ls='--', alpha=0.8, label=f'IRR {benchmark_name}')
+    if inflation is not None:
+        ax.plot(series['twr'].index, inflation['twr'], color=MUTED, lw=1.3, ls=':', label=t('performance.inflation_cpi'))
     ax.axhline(0, color=GRID, lw=1)
     date_axis(ax)
     number_axis(ax, '%')
@@ -1043,6 +1168,10 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
         headers.append(f'TWR {benchmark_name}'[:14])
         widths=[0.10, 0.22, 0.20, 0.18, 0.13, 0.17]
         aligns.append('right')
+    if inflation is not None:
+        headers.append(t('inflation.inflation'))
+        widths=[0.12, 0.16, 0.22, 0.15, 0.11, 0.12, 0.12] if benchmark is not None else [0.11, 0.21, 0.24, 0.17, 0.14, 0.13]
+        aligns.append('right')
     rows=list()
     for row in summary['yearly']:
         cells=[
@@ -1053,6 +1182,8 @@ def page_performance(summary: dict, benchmark_name: str) -> plt.Figure:
         ]
         if benchmark is not None:
             cells.append((fmt_pct(row['benchmark_twr'], 2, True), sign_color(row['benchmark_twr'])))
+        if inflation is not None:
+            cells.append(fmt_pct(row['inflation'], 2))
         rows.append(cells)
     draw_table(canvas, 0.24, headers, rows[-9:], widths, aligns)
     if len(rows)>9:
@@ -1571,12 +1702,13 @@ def _irr_series(money_invested: pd.Series, profit: pd.Series) -> pd.Series:
     return irr.data[Portfolio.IRR_COLUMN].reindex(money_invested.index, fill_value=0.0).astype(float)
 
 
-def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=None) -> dict:
+def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=None, inflations: dict=None) -> dict:
     """The total of several portfolios, in the shape of compute_summary's dictionary (what the summary cards and the
     goal tracker read). portfolios/summaries: {name: Portfolio} / {name: compute_summary(...)}. The amounts are the
     sums of the portfolios', the series are the sums of their daily series, and TWR and IRR are computed from those
     sums - exactly what one Portfolio holding all the directories would give. The benchmark (the sum of the
-    portfolios' benchmark profits) is there only when every portfolio has one."""
+    portfolios' benchmark profits) is there only when every portfolio has one; so is the comparison with inflation
+    (from {name: Inflation}: the profit to keep up is a sum too, as it grows linearly with the deposits)."""
     frames=[item.data for item in portfolios.values()]
     index=frames[0].index
     for frame in frames[1:]:
@@ -1610,6 +1742,14 @@ def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=No
     if benchmarks and all(name in benchmarks for name in portfolios):
         benchmark=dict(profit=sum(_reindexed(item.data[item.PROFIT_COLUMN], index) for item in benchmarks.values()))
 
+    series=dict(value=value, money_invested=invested, profit=profit, twr=twr, irr=irr, drawdown=drawdown,
+                dividends=_summed(frames, Portfolio.DIVIDEND_COLUMN, index).astype(float),
+                realized=profit-unrealized_plus_dividends, unrealized_with_dividends=unrealized_plus_dividends)
+    inflation=None
+    if inflations and all(name in inflations for name in portfolios):
+        parts=total_inflation_parts([inflation_parts(item, index) for item in inflations.values()], index)
+        inflation=compute_inflation(series, parts, start)
+
     return dict(
         currency=rows[0]['currency'],
         start=start, end=end, days=days,
@@ -1627,13 +1767,11 @@ def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=No
         worst_month=(monthly.idxmin(), float(monthly.min())),
         weighted_ter=sum(row['ter_cost_per_year'] for row in rows)/current_value*100.0 if current_value else 0.0,
         ter_cost_per_year=sum(row['ter_cost_per_year'] for row in rows),
-        series=dict(value=value, money_invested=invested, profit=profit, twr=twr, irr=irr, drawdown=drawdown,
-                    dividends=_summed(frames, Portfolio.DIVIDEND_COLUMN, index).astype(float),
-                    realized=profit-unrealized_plus_dividends, unrealized_with_dividends=unrealized_plus_dividends),
+        series=series,
         monthly_return=monthly,
         asset_type_values=asset_type_values,
         profit_by_portfolio={name: _reindexed(row['series']['profit'], index) for name, row in summaries.items()},
-        benchmark=benchmark,
+        benchmark=benchmark, inflation=inflation,
     )
 
 
@@ -1742,6 +1880,40 @@ def fetch_prices(ticker: str, start: pd.Timestamp, cache_dir: str=None, force_re
 # Advanced version: pages: results by period
 # --------------------------------------------------------------------------------------------
 
+def _quarterly_returns(twr: pd.Series) -> pd.Series:
+    """The return (%) of each calendar quarter from a cumulative TWR series; the first row is day zero."""
+    index=(1.0+twr.iloc[1:]/100.0).resample('QE').last()
+    return (index/index.shift(1).fillna(1.0)-1.0)*100.0
+
+
+def _quarterly_changes(cumulative: pd.Series) -> pd.Series:
+    """The increase of a cumulative money series in each calendar quarter; the first row is day zero."""
+    return cumulative.diff().iloc[1:].resample('QE').sum()
+
+
+def quarter_bars(ax, values: pd.Series, other: pd.Series, other_name: str, decimals: int):
+    """One bar per quarter: green/red with the value written at it, or, next to a benchmark
+    (other is not None), a pair of bars with a legend."""
+    positions=np.arange(len(values))
+    if other is None:
+        ax.bar(positions, values.values, color=[sign_color(v) for v in values.values], width=0.6)
+        if len(values)<=14:
+            for position, value in zip(positions, values.values):
+                ax.annotate(fmt_number(value, decimals), (position, value), textcoords='offset points', xytext=(0, 3 if value>=0 else -9), ha='center', fontsize=6.6, color=MUTED)
+        ax.margins(y=0.2)
+    else:
+        ax.bar(positions-0.2, values.values, color=CATEGORICAL_COLORS[0], width=0.4, label=t('common.portfolio'))
+        ax.bar(positions+0.2, other.values, color=CATEGORICAL_COLORS[2], width=0.4, label=other_name)
+        ax.legend(loc='upper left', fontsize=7.2, frameon=False)
+    # "Q1 2025" fits under a bar up to 12 quarters; beyond that the year goes on a second line, and past
+    # 20 quarters only every n-th bar is labelled, counted from the end so that the current one always is.
+    separator=' ' if len(values)<=12 else '\n'
+    ticks=positions[::-1][::max(1, int(np.ceil(len(values)/20)))][::-1]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"Q{values.index[i].quarter}{separator}{values.index[i].year}" for i in ticks])
+    ax.axhline(0, color=MUTED, lw=0.8)
+
+
 def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
     fig, canvas=new_page(t('periods.performance_by_period'))
     currency=summary['currency']
@@ -1768,31 +1940,21 @@ def page_periods(summary: dict, benchmark_name: str) -> plt.Figure:
         rows.append(cells)
     draw_table(canvas, 0.905, headers, rows, widths, aligns, font_size=7.3 if benchmark is not None else 7.8)
 
-    quarterly=(1.0+series['twr'].iloc[1:]/100.0).resample('QE').last()
-    quarterly=(quarterly/quarterly.shift(1).fillna(1.0)-1.0)*100.0
-    labels=[f"Q{date.quarter} {date.year}" for date in quarterly.index]
-    ax=add_axes(fig, 0.11, 0.43, 0.83, 0.20)
+    quarterly=_quarterly_returns(series['twr'])
+    other=None if benchmark is None else _quarterly_returns(benchmark_twr)
+    ax=add_axes(fig, 0.11, 0.505, 0.83, 0.15)
     style_axes(ax, t('periods.quarterly_return_twr'))
-    positions=np.arange(len(quarterly))
-    if benchmark is None:
-        ax.bar(positions, quarterly.values, color=[sign_color(v) for v in quarterly.values], width=0.6)
-        if len(quarterly)<=14:
-            for position, value in zip(positions, quarterly.values):
-                ax.annotate(fmt_number(value, 1), (position, value), textcoords='offset points', xytext=(0, 3 if value>=0 else -9), ha='center', fontsize=6.6, color=MUTED)
-        ax.margins(y=0.15)
-    else:
-        other=(1.0+benchmark_twr.iloc[1:]/100.0).resample('QE').last()
-        other=(other/other.shift(1).fillna(1.0)-1.0)*100.0
-        ax.bar(positions-0.2, quarterly.values, color=CATEGORICAL_COLORS[0], width=0.4, label=t('common.portfolio'))
-        ax.bar(positions+0.2, other.values, color=CATEGORICAL_COLORS[2], width=0.4, label=benchmark_name)
-        ax.legend(loc='upper left', fontsize=7.2, frameon=False)
-    step=max(1, len(labels)//10)
-    ax.set_xticks(positions[::step])
-    ax.set_xticklabels(labels[::step])
-    ax.axhline(0, color=MUTED, lw=0.8)
+    quarter_bars(ax, quarterly, other, benchmark_name, decimals=1)
     number_axis(ax, '%', 1)
 
-    ax=add_axes(fig, 0.11, 0.09, 0.83, 0.27)
+    quarterly_profit=_quarterly_changes(series['profit'])
+    other=None if benchmark is None else _quarterly_changes(benchmark['profit'])
+    ax=add_axes(fig, 0.11, 0.30, 0.83, 0.15)
+    style_axes(ax, t('periods.quarterly_profit', currency=currency))
+    quarter_bars(ax, quarterly_profit, other, benchmark_name, decimals=0)
+    number_axis(ax)
+
+    ax=add_axes(fig, 0.11, 0.065, 0.83, 0.18)
     style_axes(ax, t('periods.contribution_of_parts_to_cumulative', currency=currency))
     for number, (name, profit) in enumerate(summary['part_profit'].items()):
         ax.plot(profit.index, profit, lw=1.3, color=CATEGORICAL_COLORS[number%len(CATEGORICAL_COLORS)],
@@ -1989,6 +2151,77 @@ def page_benchmark(summary: dict, risk: dict, benchmark_name: str, risk_free: fl
         ax.set_ylabel(t('common.portfolio'), fontsize=7.5, color=MUTED)
     else:
         empty_note(ax, t('common.history_too_short'))
+    return fig
+
+
+def page_inflation(summary: dict) -> plt.Figure:
+    """The comparison with inflation (advanced version): cards, the real return over time, the portfolio's profit against
+    the profit that only keeping up with prices would have given, and a table by calendar year - all of it up to the last
+    day the CPI index covers."""
+    fig, canvas=new_page(t('inflation.comparison_with_inflation'))
+    currency=summary['currency']
+    inflation=summary['inflation']
+    series=summary['series']
+    index=series['twr'].index
+    subtitle(canvas, t('inflation.known_until', start=summary['start'], end=inflation['end']))
+
+    def per_year(rate, fallback: str, signed: bool=True) -> str:
+        return fallback if rate is None else t('inflation.per_year', rate=fmt_pct(rate, 2, signed))
+
+    cards=[
+        (t('inflation.inflation_in_the_period'), fmt_pct(inflation['total'], 2),
+         per_year(inflation['annual'], t('inflation.same_period'), False), INK),
+        (t('inflation.portfolio_twr'), fmt_pct(inflation['portfolio_twr'], 2, True),
+         per_year(inflation['portfolio_twr_annual'], t('inflation.same_period')), sign_color(inflation['portfolio_twr'])),
+        (t('inflation.real_return'), fmt_pct(inflation['real_total'], 2, True),
+         per_year(inflation['real_annual'], t('inflation.twr_after_inflation')), sign_color(inflation['real_total'])),
+        (t('inflation.profit_above_inflation'), fmt_money(inflation['excess_end'], currency, signed=True),
+         t('inflation.portfolio_minus_profit_to_keep_up'), sign_color(inflation['excess_end'])),
+        (t('inflation.profit_to_keep_up'), fmt_money(inflation['profit_end'], currency),
+         t('inflation.same_deposits_with_inflation'), INK),
+        (t('inflation.months_beating_inflation'), t('inflation.x_of_y', count=inflation['months_beating'], total=inflation['months_total']),
+         t('inflation.months_twr_above_prices'), INK),
+    ]
+    draw_cards(canvas, 0.905, cards, per_row=3)
+
+    window=index<=inflation['end']
+    days=index[window]
+    real=inflation['real_twr'][window]
+    ax=add_axes(fig, 0.11, 0.56, 0.83, 0.13)
+    style_axes(ax, t('inflation.real_return_chart'))
+    ax.plot(days, real, color=CATEGORICAL_COLORS[0], lw=1.5)
+    ax.fill_between(days, real, 0, where=real>=0, color=COLOR_GOOD, alpha=0.15, lw=0)
+    ax.fill_between(days, real, 0, where=real<0, color=COLOR_CRITICAL, alpha=0.18, lw=0)
+    ax.axhline(0, color=MUTED, lw=0.8)
+    date_axis(ax)
+    number_axis(ax, '%', 1)
+
+    profit=series['profit'][window]
+    keep_up=inflation['profit'][window]
+    ax=add_axes(fig, 0.11, 0.375, 0.83, 0.13)
+    style_axes(ax, t('inflation.profit_chart', currency=currency))
+    ax.plot(days, profit, color=CATEGORICAL_COLORS[0], lw=1.5, label=t('common.portfolio'))
+    ax.plot(days, keep_up, color=MUTED, lw=1.3, ls=':', label=t('inflation.same_deposits_with_inflation'))
+    ax.fill_between(days, profit, keep_up, where=profit>=keep_up, color=COLOR_GOOD, alpha=0.15, lw=0)
+    ax.fill_between(days, profit, keep_up, where=profit<keep_up, color=COLOR_CRITICAL, alpha=0.18, lw=0)
+    ax.axhline(0, color=GRID, lw=1)
+    date_axis(ax)
+    number_axis(ax)
+    ax.legend(loc='upper left', fontsize=7.2, frameon=False)
+
+    heading(canvas, 0.335, t('inflation.results_by_year'))
+    rows=build_inflation_table(index, series, inflation)
+    table=[[
+        f"{row['year']}{t('performance.ytd') if row['partial'] else ''}",
+        (fmt_pct(row['twr'], 2, True), sign_color(row['twr'])), fmt_pct(row['inflation'], 2),
+        (fmt_pct(row['real'], 2, True), sign_color(row['real'])),
+        (fmt_number(row['profit'], 2, True), sign_color(row['profit'])), (fmt_number(row['excess'], 2, True), sign_color(row['excess'])),
+    ] for row in rows]
+    bottom=draw_table(canvas, 0.32, [t('common.year'), 'TWR', t('inflation.inflation'), t('inflation.real_return'),
+                                     t('common.profit', currency=currency), t('inflation.above_inflation', currency=currency)],
+                      table[-8:], [0.12, 0.14, 0.14, 0.15, 0.22, 0.23], ['left']+['right']*5)
+    if len(rows)>8:
+        canvas.text(MARGIN, bottom-0.02, t('performance.showing_the_last_years_of', value=8, rows_count=len(rows)), fontsize=6.8, color=MUTED, va='center')
     return fig
 
 
@@ -2403,7 +2636,8 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
     return fig
 
 
-def page_methodology(risk_free: float) -> plt.Figure:
+def page_methodology(risk_free: float, inflation: bool=False) -> plt.Figure:
+    """inflation: the report compares with inflation - adds its two definitions to the returns."""
     fig, canvas=new_page(t('methodology.methodology_and_glossary'))
     sections=[
         (t('methodology.returns'), [
@@ -2411,6 +2645,7 @@ def page_methodology(risk_free: float) -> plt.Figure:
             t('methodology.irr_money_weighted_return_takes'),
             t('methodology.cagr_total_twr_converted_to'),
             t('methodology.profit_capital_total_profit_divided'),
+            *([t('methodology.real_return'), t('methodology.profit_to_keep_up')] if inflation else []),
         ]),
         (t('methodology.risk'), [
             t('methodology.daily_measures_are_computed_on', trading_days=TRADING_DAYS),
@@ -2444,7 +2679,7 @@ def page_methodology(risk_free: float) -> plt.Figure:
 
 def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: str='Benchmark', risk_free: float=0.0,
                          price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
-                         goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY) -> list:
+                         goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, methodology: bool=True) -> list:
     """List of the additional pages (matplotlib figures) for the advanced report. summary is the
     result of generate_report.compute_summary."""
     parts=build_part_summaries(portfolio, risk_free)
@@ -2463,6 +2698,8 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
     figures+=[page_risk(summary, risk, risk_free), page_drawdowns(summary)]
     if summary['benchmark'] is not None:
         figures.append(page_benchmark(summary, risk, benchmark_name, risk_free))
+    if summary['inflation'] is not None:
+        figures.append(page_inflation(summary))
     figures+=pages_parts_overview(summary, parts)
     figures.append(page_parts_charts(summary, parts))
     figures+=[page_part(summary, item) for item in parts]
@@ -2470,17 +2707,26 @@ def build_advanced_pages(portfolio: Portfolio, summary: dict, benchmark_name: st
         figures+=pages_prices(portfolio, summary, cache_dir, force_refresh)
     figures.append(page_income_detail(summary, portfolio, parts, transactions))
     figures+=pages_transactions(transactions)
-    figures.append(page_methodology(risk_free))
+    if methodology:
+        figures.append(page_methodology(risk_free, summary['inflation'] is not None))
     return figures
 
 
 def build_report(portfolio, output_path: str='portfolio_report.pdf', benchmark=None, benchmark_name='Benchmark', title: str=None,
                  detail: str=DETAIL_SIMPLE, risk_free: float=0.0, price_charts: bool=True, cache_dir: str=None, force_refresh: bool=False,
-                 goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, language: str=DEFAULT_LANGUAGE) -> str:
+                 goal: float=DEFAULT_GOAL, goal_currency: str=DEFAULT_GOAL_CURRENCY, language: str=DEFAULT_LANGUAGE,
+                 inflation=None) -> str:
     """Builds a PDF report for a constructed Portfolio and writes it to output_path (returns the path).
 
     benchmark: an optional Benchmark from Portfolio.simulate_benchmark(...) - it is overlaid on the
     profit and return charts and adds a column to the yearly table. benchmark_name is its label.
+
+    inflation: an optional Inflation from Portfolio.simulate_inflation(index_file) - the same deposits growing
+    only with a CPI index you provide. It adds an inflation line to the return and profit charts, a column to
+    the yearly table and the real return (after inflation) on the performance page, and, in the advanced
+    version, a page comparing the portfolio with inflation. The comparison runs to the last day the CPI index
+    covers (said on the page). For several portfolios it is {name: Inflation}; the total page shows the
+    comparison only when every portfolio has one.
 
     Several portfolios in one report: pass `portfolio` as a dictionary {name: Portfolio}. The first page is the
     total of all of them (cards, a table with a row per portfolio, value and profit charts), then each portfolio
@@ -2502,11 +2748,12 @@ def build_report(portfolio, output_path: str='portfolio_report.pdf', benchmark=N
     number format and the month names; ValueError for a language without a file."""
     with using_language(language):
         return _build_report(portfolio, output_path, benchmark, benchmark_name, title, detail, risk_free, price_charts,
-                             cache_dir, force_refresh, goal, goal_currency)
+                             cache_dir, force_refresh, goal, goal_currency, inflation)
 
 
 def _portfolio_pages(portfolio: Portfolio, summary: dict, benchmark_name: str, title: str, detail: str, risk_free: float,
-                     price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> list:
+                     price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str,
+                     methodology: bool=True) -> list:
     """The pages (matplotlib figures) of one portfolio's report, from compute_summary's dictionary."""
     figures=[page_summary(summary, title, benchmark_name), page_structure(summary, portfolio)]
     positions=summary['positions']
@@ -2518,17 +2765,34 @@ def _portfolio_pages(portfolio: Portfolio, summary: dict, benchmark_name: str, t
     if detail==DETAIL_ADVANCED:
         figures+=build_advanced_pages(portfolio, summary, benchmark_name, risk_free=risk_free,
                                       price_charts=price_charts, cache_dir=cache_dir, force_refresh=force_refresh,
-                                      goal=goal, goal_currency=goal_currency)
+                                      goal=goal, goal_currency=goal_currency, methodology=methodology)
     return figures
 
 
+def _inflations_by_name(portfolios: dict, inflation) -> dict:
+    """{name: Inflation} of a report of several portfolios, checked: only for portfolios of the report."""
+    if inflation is None:
+        return dict()
+    if not isinstance(inflation, dict):
+        raise ValueError("W raporcie z wieloma portfelami inflację podaje się jako słownik {nazwa portfela: Inflation}.")
+    unknown=[name for name in inflation if name not in portfolios]
+    if unknown:
+        raise ValueError(f"Inflacja podana dla nieznanego portfela: {', '.join(map(repr, unknown))} (portfele: {', '.join(map(repr, portfolios))}).")
+    for name, item in inflation.items():
+        if not isinstance(item, Inflation):
+            raise ValueError(f"Inflacja portfela {name!r} nie jest obiektem Inflation (Portfolio.simulate_inflation).")
+    return inflation
+
+
 def _multi_portfolio_pages(portfolios: dict, benchmark, benchmark_name, title: str, detail: str, risk_free: float,
-                           price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> list:
+                           price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str,
+                           inflation=None) -> list:
     """The pages of a report of several portfolios: the total, the goal tracker of the total (advanced), then each
-    portfolio's own pages with its name in their titles."""
+    portfolio's own pages with its name in their titles, then the methodology once (advanced)."""
     entries=portfolio_entries(portfolios, benchmark, benchmark_name)
-    summaries={name: compute_summary(item, bench) for name, item, bench, _ in entries}
-    total=compute_total_summary(portfolios, summaries, {name: bench for name, _, bench, _ in entries if bench is not None})
+    inflations=_inflations_by_name(portfolios, inflation)
+    summaries={name: compute_summary(item, bench, inflations.get(name)) for name, item, bench, _ in entries}
+    total=compute_total_summary(portfolios, summaries, {name: bench for name, _, bench, _ in entries if bench is not None}, inflations)
 
     figures=[page_total(total, summaries, title)]
     if detail==DETAIL_ADVANCED and goal:
@@ -2539,12 +2803,16 @@ def _multi_portfolio_pages(portfolios: dict, benchmark, benchmark_name, title: s
     for name, item, bench, label in entries:
         with using_section(name):
             figures+=_portfolio_pages(item, summaries[name], label, t('total.summary'), detail, risk_free,
-                                      price_charts, cache_dir, force_refresh, None, goal_currency)
+                                      price_charts, cache_dir, force_refresh, None, goal_currency, methodology=False)
+    # The same for every portfolio, so it closes the whole report (outside any section: no name in its title).
+    if detail==DETAIL_ADVANCED:
+        figures.append(page_methodology(risk_free, any(row['inflation'] is not None for row in summaries.values())))
     return figures
 
 
 def _build_report(portfolio, output_path: str, benchmark, benchmark_name, title: str, detail: str, risk_free: float,
-                  price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str) -> str:
+                  price_charts: bool, cache_dir: str, force_refresh: bool, goal: float, goal_currency: str,
+                  inflation=None) -> str:
     """The actual report construction. Called by build_report inside using_language: axis texts are
     computed only when a page is saved, so the whole write must happen in the same language context."""
     if title is None:
@@ -2557,11 +2825,13 @@ def _build_report(portfolio, output_path: str, benchmark, benchmark_name, title:
     plt.rcParams['figure.max_open_warning']=0
     if isinstance(portfolio, dict):
         figures=_multi_portfolio_pages(portfolio, benchmark, benchmark_name, title, detail, risk_free,
-                                       price_charts, cache_dir, force_refresh, goal, goal_currency)
+                                       price_charts, cache_dir, force_refresh, goal, goal_currency, inflation)
     else:
         if isinstance(benchmark, dict) or isinstance(benchmark_name, dict):
             raise ValueError("Benchmark i jego nazwa w słowniku {nazwa portfela: ...} dotyczą raportu z wieloma portfelami - dla jednego portfela podaj sam Benchmark i tekst.")
-        summary=compute_summary(portfolio, benchmark)
+        if inflation is not None and not isinstance(inflation, Inflation):
+            raise ValueError("Dla jednego portfela inflację podaje się jako obiekt Inflation (Portfolio.simulate_inflation); słownik {nazwa: Inflation} dotyczy raportu z wieloma portfelami.")
+        summary=compute_summary(portfolio, benchmark, inflation)
         figures=_portfolio_pages(portfolio, summary, benchmark_name, title, detail, risk_free,
                                  price_charts, cache_dir, force_refresh, goal, goal_currency)
 
@@ -2602,6 +2872,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument('--force-refresh', action='store_true', help='ignoruj cache i pobierz dane od nowa')
     parser.add_argument('--benchmark', help='symbol benchmarku, np. SPY - te same wpłaty zainwestowane w ten instrument')
     parser.add_argument('--benchmark-type', default='stock', choices=sorted(Portfolio.BENCHMARK_ASSET_TYPES), help='typ benchmarku (domyślnie stock)')
+    parser.add_argument('--inflation', metavar='PLIK.csv',
+                        help='miesięczny indeks CPI (kolumny date w formacie MM-RRRR i index - poziom indeksu), od miesiąca pierwszej wpłaty; '
+                             'dodaje porównanie z inflacją (te same wpłaty rosnące tylko z CPI) do wykresów i tabeli rocznej, '
+                             'a w wersji advanced osobną stronę; porównanie sięga do ostatniego dnia pokrytego indeksem')
     parser.add_argument('--title', help='tytuł raportu (domyślnie zależy od języka)')
     parser.add_argument('--language', default=DEFAULT_LANGUAGE, choices=available_languages(),
                         help=f"język raportu - kod pliku z katalogu report_languages ({', '.join(available_languages())}); domyślnie {DEFAULT_LANGUAGE}")
@@ -2679,7 +2953,7 @@ def main(argv=None) -> int:
     except ValueError as error:
         sys.exit(str(error))
 
-    portfolios, benchmarks, benchmark_names=dict(), dict(), dict()
+    portfolios, benchmarks, benchmark_names, inflations=dict(), dict(), dict(), dict()
     for name, config in configs.items():
         portfolio=Portfolio(config['sources'], tickers_json=config.get('tickers', args.tickers), currency_to=args.currency,
                             cache_dir=args.cache_dir, force_refresh=args.force_refresh,
@@ -2689,12 +2963,16 @@ def main(argv=None) -> int:
         if symbol:
             benchmarks[name]=portfolio.simulate_benchmark(symbol, asset_type=config.get('benchmark_type', args.benchmark_type), cache_dir=args.cache_dir)
             benchmark_names[name]=symbol
+        index_file=config.get('inflation', args.inflation)
+        if index_file:
+            inflations[name]=portfolio.simulate_inflation(index_file)
         portfolios[name]=portfolio
 
     if args.portfolio:
-        report=dict(portfolio=portfolios, benchmark=benchmarks, benchmark_name=benchmark_names)
+        report=dict(portfolio=portfolios, benchmark=benchmarks, benchmark_name=benchmark_names, inflation=inflations)
     else:
-        report=dict(portfolio=portfolios[''], benchmark=benchmarks.get(''), benchmark_name=benchmark_names.get('', 'Benchmark'))
+        report=dict(portfolio=portfolios[''], benchmark=benchmarks.get(''), benchmark_name=benchmark_names.get('', 'Benchmark'),
+                    inflation=inflations.get(''))
     path=build_report(output_path=args.output, title=args.title, detail=args.detail, risk_free=args.risk_free,
                       price_charts=not args.no_price_charts, cache_dir=args.cache_dir, force_refresh=args.force_refresh,
                       goal=args.goal, goal_currency=args.goal_currency, language=args.language, **report)

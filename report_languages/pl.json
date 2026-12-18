@@ -115,6 +115,7 @@
     "share_of_current_value": "udział w bieżącej wartości",
     "largest_currency": "Największa waluta",
     "quote_currency": "{top_currency} (waluta notowania)",
+    "quote_currency_without_bank": "{top_currency}, bez kont bankowych",
     "no_data_2": "brak danych",
     "concentration": "Koncentracja"
   },
@@ -139,7 +140,10 @@
     "results_by_calendar_year": "Wyniki w latach kalendarzowych",
     "net_contributions": "Wpłaty netto ({currency})",
     "ytd": " (do dziś)",
-    "showing_the_last_years_of": "Pokazano {value} ostatnich lat z {rows_count}."
+    "showing_the_last_years_of": "Pokazano {value} ostatnich lat z {rows_count}.",
+    "inflation_cpi": "Inflacja (CPI)",
+    "real_return_line": "Po uwzględnieniu inflacji, do {end:%Y-%m-%d}: inflacja {inflation}, zwrot realny {real}{annual}",
+    "real_per_year": " ({rate} rocznie)"
   },
   "income_costs": {
     "income_contributions_and_costs": "Dochód, wpłaty i koszty",
@@ -181,6 +185,7 @@
     "contrib": "Wpłaty",
     "diff": "Różnica",
     "quarterly_return_twr": "Zwrot kwartalny, TWR (%)",
+    "quarterly_profit": "Zysk kwartalny ({currency})",
     "contribution_of_parts_to_cumulative": "Wkład części w skumulowany zysk ({currency})"
   },
   "transactions": {
@@ -267,6 +272,28 @@
     "measure": "Miara",
     "portfolio_profit_advantage": "Przewaga portfela w zysku ({currency})",
     "weekly_returns": "Zwroty tygodniowe (%)"
+  },
+  "inflation": {
+    "comparison_with_inflation": "Porównanie z inflacją",
+    "known_until": "Porównanie od {start:%Y-%m-%d} do {end:%Y-%m-%d}, czyli do ostatniego dnia objętego podanym indeksem CPI; późniejsze dni nie są uwzględnione.",
+    "inflation_in_the_period": "Inflacja w okresie",
+    "per_year": "{rate} rocznie",
+    "same_period": "Ten sam okres",
+    "portfolio_twr": "TWR portfela",
+    "real_return": "Zwrot realny",
+    "twr_after_inflation": "TWR po inflacji",
+    "profit_above_inflation": "Zysk ponad inflację",
+    "portfolio_minus_profit_to_keep_up": "Zysk portfela minus zysk potrzebny, by nadążyć za inflacją",
+    "profit_to_keep_up": "Zysk, by nadążyć za inflacją",
+    "same_deposits_with_inflation": "Te same wpłaty rosnące z inflacją",
+    "months_beating_inflation": "Miesiące lepsze niż inflacja",
+    "x_of_y": "{count} z {total}",
+    "months_twr_above_prices": "Miesiące, w których TWR był wyższy niż wzrost cen",
+    "real_return_chart": "Zwrot realny: TWR po inflacji (%)",
+    "profit_chart": "Zysk i zysk potrzebny, by nadążyć za inflacją ({currency})",
+    "results_by_year": "Wyniki w latach kalendarzowych, po inflacji",
+    "inflation": "Inflacja",
+    "above_inflation": "Ponad inflację ({currency})"
   },
   "parts_overview": {
     "part_comparison": "Porównanie części",
@@ -370,6 +397,8 @@
     "partial_sales_are_settled_at": "Częściowa sprzedaż rozliczana średnim kosztem nabycia. Raport nie jest dokumentem podatkowym.",
     "commodities_cost_is_the_amount": "Surowce: koszt to kwota zapłacona sprzedawcy, wycena po cenie rynkowej - marża jest stratą w dniu zakupu.",
     "prices_come_from_yfinance_and": "Notowania pochodzą z yfinance i mogą zawierać błędy lub braki.",
-    "past_performance_does_not_guarantee": "Wyniki historyczne nie gwarantują przyszłych."
+    "past_performance_does_not_guarantee": "Wyniki historyczne nie gwarantują przyszłych.",
+    "real_return": "Zwrot realny: (1 + TWR) / (1 + inflacja) - 1 w tym samym okresie; inflacja to zmiana podanego indeksu CPI w tych samych dniach.",
+    "profit_to_keep_up": "Zysk, by nadążyć za inflacją: te same wpłaty i wypłaty, rosnące tylko z CPI. Zysk ponad inflację to zysk portfela pomniejszony o ten zysk."
   }
 }
