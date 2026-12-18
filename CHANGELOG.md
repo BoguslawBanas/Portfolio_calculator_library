@@ -17,6 +17,13 @@ or file layout.
   portfolio's own day-by-day contributions growing only with a monthly CPI index (a CSV of `date`
   as `MM-YYYY` and `index`, interpolated daily between the 15th of each month). It ends at the last
   day the index covers. Same `Money_invested`/`Profit`/`Twr` columns as `Benchmark`.
+- `generate_report.py`: comparison with inflation. `build_report(..., inflation=...)` (`--inflation
+  FILE`, the `inflation` key of a `--portfolio` file; `{name: Inflation}` for several portfolios)
+  adds an inflation line to the return and profit charts, an "Inflation" column in the yearly table,
+  the real return on the performance page and, in the advanced version, a "Comparison with
+  inflation" page and two lines of methodology. New texts `performance.inflation_cpi`/
+  `real_return_line`/`real_per_year`, the `inflation` section and `methodology.real_return`/
+  `profit_to_keep_up` in every language file.
 - `generate_report.py`: the advanced report's "Performance by period" page has a quarterly profit
   chart in the report currency, under the quarterly TWR chart (with the benchmark's bars when one
   is given). New text `periods.quarterly_profit` in every language file.

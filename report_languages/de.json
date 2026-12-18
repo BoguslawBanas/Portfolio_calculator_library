@@ -140,7 +140,10 @@
     "results_by_calendar_year": "Ergebnisse nach Kalenderjahr",
     "net_contributions": "Nettoeinzahlungen ({currency})",
     "ytd": " (YTD)",
-    "showing_the_last_years_of": "Angezeigt werden die letzten {value} Jahre von {rows_count}."
+    "showing_the_last_years_of": "Angezeigt werden die letzten {value} Jahre von {rows_count}.",
+    "inflation_cpi": "Inflation (CPI)",
+    "real_return_line": "Nach Inflation, bis {end:%Y-%m-%d}: Inflation {inflation}, reale Rendite {real}{annual}",
+    "real_per_year": " ({rate} pro Jahr)"
   },
   "income_costs": {
     "income_contributions_and_costs": "Erträge, Einzahlungen und Kosten",
@@ -270,6 +273,28 @@
     "portfolio_profit_advantage": "Gewinnvorsprung des Portfolios ({currency})",
     "weekly_returns": "Wochenrenditen (%)"
   },
+  "inflation": {
+    "comparison_with_inflation": "Vergleich mit der Inflation",
+    "known_until": "Verglichen von {start:%Y-%m-%d} bis {end:%Y-%m-%d}, dem letzten vom angegebenen CPI-Index abgedeckten Tag; spätere Tage sind nicht enthalten.",
+    "inflation_in_the_period": "Inflation im Zeitraum",
+    "per_year": "{rate} pro Jahr",
+    "same_period": "Gleicher Zeitraum",
+    "portfolio_twr": "TWR des Portfolios",
+    "real_return": "Reale Rendite",
+    "twr_after_inflation": "TWR nach Inflation",
+    "profit_above_inflation": "Gewinn über der Inflation",
+    "portfolio_minus_profit_to_keep_up": "Gewinn des Portfolios abzüglich des Gewinns, der nötig ist, um mitzuhalten",
+    "profit_to_keep_up": "Gewinn, um mit der Inflation mitzuhalten",
+    "same_deposits_with_inflation": "Dieselben Einzahlungen, mit der Inflation wachsend",
+    "months_beating_inflation": "Monate über der Inflation",
+    "x_of_y": "{count} von {total}",
+    "months_twr_above_prices": "Monate mit TWR über dem Preisanstieg",
+    "real_return_chart": "Reale Rendite: TWR nach Inflation (%)",
+    "profit_chart": "Gewinn und Gewinn, um mit der Inflation mitzuhalten ({currency})",
+    "results_by_year": "Ergebnisse nach Kalenderjahr, nach Inflation",
+    "inflation": "Inflation",
+    "above_inflation": "Über der Inflation ({currency})"
+  },
   "parts_overview": {
     "part_comparison": "Vergleich der Teile",
     "part_a_named_group_of": "Teil = eine benannte Gruppe von Verzeichnissen. TWR und IRR werden ab dem ersten Vorgang in jedem Teil berechnet (unterschiedliche Zeiträume!).",
@@ -372,6 +397,8 @@
     "partial_sales_are_settled_at": "Teilverkäufe werden zum durchschnittlichen Einstandswert abgerechnet. Der Bericht ist kein Steuerdokument.",
     "commodities_cost_is_the_amount": "Rohstoffe: Die Kosten sind der an den Händler gezahlte Betrag, die Bewertung erfolgt zum Marktpreis – die Marge ist am Kauftag ein Verlust.",
     "prices_come_from_yfinance_and": "Die Kurse stammen von yfinance und können Fehler oder Lücken enthalten.",
-    "past_performance_does_not_guarantee": "Die Wertentwicklung in der Vergangenheit ist keine Garantie für zukünftige Ergebnisse."
+    "past_performance_does_not_guarantee": "Die Wertentwicklung in der Vergangenheit ist keine Garantie für zukünftige Ergebnisse.",
+    "real_return": "Reale Rendite: (1 + TWR) / (1 + Inflation) - 1 im selben Zeitraum; die Inflation ist die Veränderung des angegebenen CPI-Index an denselben Tagen.",
+    "profit_to_keep_up": "Gewinn, um mit der Inflation mitzuhalten: dieselben Ein- und Auszahlungen, die nur mit dem CPI wachsen. Der Gewinn über der Inflation ist der Gewinn des Portfolios abzüglich dieses Betrags."
   }
 }

@@ -140,7 +140,10 @@
     "results_by_calendar_year": "Results by calendar year",
     "net_contributions": "Net contributions ({currency})",
     "ytd": " (YTD)",
-    "showing_the_last_years_of": "Showing the last {value} years of {rows_count}."
+    "showing_the_last_years_of": "Showing the last {value} years of {rows_count}.",
+    "inflation_cpi": "Inflation (CPI)",
+    "real_return_line": "After inflation, to {end:%Y-%m-%d}: inflation {inflation}, real return {real}{annual}",
+    "real_per_year": " ({rate} per year)"
   },
   "income_costs": {
     "income_contributions_and_costs": "Income, contributions and costs",
@@ -270,6 +273,28 @@
     "portfolio_profit_advantage": "Portfolio profit advantage ({currency})",
     "weekly_returns": "Weekly returns (%)"
   },
+  "inflation": {
+    "comparison_with_inflation": "Comparison with inflation",
+    "known_until": "Compared from {start:%Y-%m-%d} to {end:%Y-%m-%d}, the last day covered by the CPI index you provided; later days are not included.",
+    "inflation_in_the_period": "Inflation in the period",
+    "per_year": "{rate} per year",
+    "same_period": "Same period",
+    "portfolio_twr": "Portfolio TWR",
+    "real_return": "Real return",
+    "twr_after_inflation": "TWR after inflation",
+    "profit_above_inflation": "Profit above inflation",
+    "portfolio_minus_profit_to_keep_up": "Portfolio profit minus the profit needed to keep up",
+    "profit_to_keep_up": "Profit to keep up with inflation",
+    "same_deposits_with_inflation": "Same deposits growing with inflation",
+    "months_beating_inflation": "Months beating inflation",
+    "x_of_y": "{count} of {total}",
+    "months_twr_above_prices": "Months with TWR above price growth",
+    "real_return_chart": "Real return: TWR after inflation (%)",
+    "profit_chart": "Profit and the profit needed to keep up with inflation ({currency})",
+    "results_by_year": "Results by calendar year, after inflation",
+    "inflation": "Inflation",
+    "above_inflation": "Above inflation ({currency})"
+  },
   "parts_overview": {
     "part_comparison": "Part comparison",
     "part_a_named_group_of": "Part = a named group of directories. TWR and IRR are computed from the first operation in each part (different periods!).",
@@ -372,6 +397,8 @@
     "partial_sales_are_settled_at": "Partial sales are settled at the average cost basis. The report is not a tax document.",
     "commodities_cost_is_the_amount": "Commodities: cost is the amount paid to the dealer, valuation is at the market price - the margin is a loss on the purchase day.",
     "prices_come_from_yfinance_and": "Prices come from yfinance and may contain errors or gaps.",
-    "past_performance_does_not_guarantee": "Past performance does not guarantee future results."
+    "past_performance_does_not_guarantee": "Past performance does not guarantee future results.",
+    "real_return": "Real return: (1 + TWR) / (1 + inflation) - 1 over the same period; inflation is the change of the CPI index you provided, taken on the same days.",
+    "profit_to_keep_up": "Profit to keep up with inflation: the same deposits and withdrawals, growing only with CPI. Profit above inflation is the portfolio's profit minus it."
   }
 }
