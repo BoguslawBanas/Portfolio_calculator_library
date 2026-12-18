@@ -864,7 +864,7 @@ def draw_summary_cards(canvas, summary: dict):
 
     cards=[
         (t('common.current_value'), fmt_money(summary['current_value'], currency),
-         t('summary.cost_basis', currently_invested=fmt_money(summary['currently_invested'], currency)), INK),
+         t('summary.net_contributions', contributions=fmt_money(float(summary['series']['contributions'].iloc[-1]), currency)), INK),
         (t('common.total_profit'), fmt_money(summary['revenue'], currency, signed=True),
          t('summary.of_capital', revenue_on_capital=fmt_pct(summary['revenue_on_capital'], 2, True)), sign_color(summary['revenue'])),
         (t('summary.time_weighted_return_twr'), fmt_pct(summary['twr'], 2, True), twr_sub, sign_color(summary['twr'])),
@@ -2333,7 +2333,7 @@ def page_part(summary: dict, item: dict) -> plt.Figure:
     subtitle(canvas, fit_items(description[0], description[1:]))
     cards=[
         (t('common.current_value'), fmt_money(item['current_value'], currency),
-         t('part.cost', invested=fmt_money(item['invested'], currency)), INK),
+         t('part.net_contributions', contributions=fmt_money(float(series['contributions'].iloc[-1]), currency)), INK),
         (t('common.total_profit'), fmt_money(item['revenue'], currency, signed=True),
          t('part.of_capital', return_on_capital=opt_pct(item['return_on_capital'])), sign_color(item['revenue'])),
         ('TWR', fmt_pct(item['twr'], 2, True), f"CAGR: {opt_pct(risk['cagr'])}", sign_color(item['twr'])),

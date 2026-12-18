@@ -51,10 +51,12 @@ or file layout.
     language file.
   - `generate_report.py`: the value charts (summary and total pages, and each part's page) draw
     value against net contributions instead of the cost basis held, so a sell-and-buy at a gain no
-    longer looks like new money and the gap is the total profit; the goal page's card shows net
-    contributions. Keys renamed in every language file: `summary.portfolio_value_vs_cost_basis` ->
+    longer looks like new money and the gap is the total profit; the "Current value" card of the
+    summary, total, part and goal pages shows net contributions instead of the cost basis. Keys
+    renamed in every language file: `summary.portfolio_value_vs_cost_basis` ->
     `summary.portfolio_value_vs_net_contributions`, `part.value_vs_cost_basis` ->
-    `part.value_vs_net_contributions`, `goal.cost_basis` -> `goal.net_contributions` (placeholder
+    `part.value_vs_net_contributions`, and `summary.cost_basis`, `part.cost`, `goal.cost_basis` ->
+    `summary.net_contributions`, `part.net_contributions`, `goal.net_contributions` (placeholder
     `{contributions}`); `summary.cost_basis_of_held_assets` is gone (the legend uses
     `common.net_contributions`).
   - `twr_percent` takes the daily cash flow as its first argument instead of `Money_invested`; the
