@@ -888,13 +888,16 @@ def draw_summary_cards(canvas, summary: dict):
 
 
 def draw_value_chart(fig, series: dict, rect: tuple):
-    """Portfolio value against the cost basis of what is held, the gap shaded green (above) or red (below)."""
+    """Portfolio value against net contributions (money put in minus money taken out), so the gap is the total profit,
+    shaded green (above) or red (below). Not against the cost basis held: a sell-and-buy at a gain raises that, as if new
+    money had gone in."""
     ax=add_axes(fig, *rect)
-    style_axes(ax, t('summary.portfolio_value_vs_cost_basis'))
-    ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.6, label=t('summary.current_value_cost_unrealized_profit'))
-    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.2, label=t('summary.cost_basis_of_held_assets'))
-    ax.fill_between(series['value'].index, series['value'], series['money_invested'], where=series['value']>=series['money_invested'], color=COLOR_GOOD, alpha=0.12, lw=0)
-    ax.fill_between(series['value'].index, series['value'], series['money_invested'], where=series['value']<series['money_invested'], color=COLOR_CRITICAL, alpha=0.15, lw=0)
+    style_axes(ax, t('summary.portfolio_value_vs_net_contributions'))
+    value, contributions=series['value'], series['contributions']
+    ax.plot(value.index, value, color=CATEGORICAL_COLORS[0], lw=1.6, label=t('summary.current_value_cost_unrealized_profit'))
+    ax.plot(contributions.index, contributions, color=CATEGORICAL_COLORS[1], lw=1.2, label=t('common.net_contributions'))
+    ax.fill_between(value.index, value, contributions, where=value>=contributions, color=COLOR_GOOD, alpha=0.12, lw=0)
+    ax.fill_between(value.index, value, contributions, where=value<contributions, color=COLOR_CRITICAL, alpha=0.15, lw=0)
     date_axis(ax)
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=7.5, frameon=False)
@@ -2345,9 +2348,9 @@ def page_part(summary: dict, item: dict) -> plt.Figure:
     paragraphs(canvas, 0.7405, [short_history_warning((summary['end']-item['start']).days)], color=WARNING)
 
     ax=add_axes(fig, 0.11, 0.575, 0.83, 0.13)
-    style_axes(ax, t('part.value_vs_cost_basis', currency=currency))
+    style_axes(ax, t('part.value_vs_net_contributions', currency=currency))
     ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.4, label=t('part.value'))
-    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.1, label=t('common.cost'))
+    ax.plot(series['contributions'].index, series['contributions'], color=CATEGORICAL_COLORS[1], lw=1.1, label=t('common.net_contributions'))
     date_axis(ax)
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=6.8, frameon=False)
@@ -2532,17 +2535,16 @@ def pages_transactions(transactions: list) -> list:
 
 
 def goal_series(summary: dict, goal_currency: str, cache_dir: str=None, force_refresh: bool=False) -> tuple:
-    """(portfolio value, cost basis, net contributions, rate) in the goal currency - each day at its own rate, so that
-    the history does not jump when the rate changes later. The same currency -> rate 1."""
+    """(portfolio value, net contributions, rate) in the goal currency - each day at its own rate, so that the history
+    does not jump when the rate changes later. The same currency -> rate 1."""
     value=summary['series']['value']
-    invested=summary['series']['money_invested']
     contributions=summary['series']['contributions']
     if goal_currency.upper()==summary['currency'].upper():
         rate=pd.Series(1.0, index=value.index)
     else:
         fx=Currency(summary['currency'], goal_currency, value.index[0].to_pydatetime(), cache_dir=cache_dir, force_refresh=force_refresh)
         rate=fx.data[Currency.CLOSE_COLUMN].astype(float).reindex(value.index).ffill().bfill()
-    return value*rate, invested*rate, contributions*rate, rate
+    return value*rate, contributions*rate, rate
 
 
 def goal_path(value: float, monthly: float, annual_pct: float, months: int) -> np.ndarray:
@@ -2567,7 +2569,7 @@ def months_to_goal(value: float, goal: float, monthly: float, annual_pct: float)
 def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=None, force_refresh: bool=False) -> plt.Figure:
     goal_currency=goal_currency.upper()
     fig, canvas=new_page(t('goal.goal_tracker_the_road_to', goal=fmt_number(goal, 0), goal_currency=goal_currency))
-    value, invested, contributions, rate=goal_series(summary, goal_currency, cache_dir, force_refresh)
+    value, contributions, rate=goal_series(summary, goal_currency, cache_dir, force_refresh)
     current=float(value.iloc[-1])
     progress=max(current, 0.0)/goal*100.0
     remaining=max(goal-current, 0.0)
@@ -2596,7 +2598,7 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
 
     cards=[
         (t('common.current_value'), fmt_money(current, goal_currency, 0),
-         t('goal.cost_basis', iloc=fmt_money(float(invested.iloc[-1]), goal_currency, 0)), INK),
+         t('goal.net_contributions', contributions=fmt_money(float(contributions.iloc[-1]), goal_currency, 0)), INK),
         (t('goal.to_go_2'), fmt_money(remaining, goal_currency, 0),
          t('goal.of_the_way_ahead', progress=fmt_pct(100.0-min(progress, 100.0), 1)), INK),
         (t('goal.average_deposit_month'), fmt_money(monthly, goal_currency, 0),
