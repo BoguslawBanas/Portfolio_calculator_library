@@ -339,7 +339,7 @@
   "prices": {
     "prices_and_trades": "价格与交易",
     "closing_price_in_the_quote": "以计价币种表示的收盘价。▲ 买入，▼ 卖出 (按成交价)。虚线：平均成本。",
-    "position_closed": "已平仓",
+    "closed_positions_not_shown": "未显示的已平仓头寸：{closed_count}。其交易见交易记录。",
     "units_avg_cost": "{units} 份 · 平均成本 {average}",
     "could_not_fetch_prices": "无法获取价格",
     "last": " · 最新 {last} ({last_2})"

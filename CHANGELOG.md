@@ -59,6 +59,10 @@ or file layout.
     `summary.net_contributions`, `part.net_contributions`, `goal.net_contributions` (placeholder
     `{contributions}`); `summary.cost_basis_of_held_assets` is gone (the legend uses
     `common.net_contributions`).
+  - `generate_report.py`: the "Prices and trades" pages chart only the stocks/ETFs held today
+    (units summed over every directory); closed positions are counted in a note under the last
+    chart, and no position held means no price pages. `prices.position_closed` is replaced by
+    `prices.closed_positions_not_shown` in every language file.
   - `twr_percent` takes the daily cash flow as its first argument instead of `Money_invested`; the
     new `calculator_mixins.net_contributions`, `peak_capital` and `sum_by_day` helpers are shared.
     `IrrMixin` needs a `CASH_FLOW_COLUMN` and a `_market_value()`; `calculate_irr()` no longer adds a

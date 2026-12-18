@@ -329,7 +329,7 @@
   "prices": {
     "prices_and_trades": "Notowania i transakcje",
     "closing_price_in_the_quote": "Kurs zamknięcia w walucie notowania. ▲ zakup, ▼ sprzedaż (po cenie z transakcji). Przerywana linia: średni koszt.",
-    "position_closed": "pozycja zamknięta",
+    "closed_positions_not_shown": "Pominięte zamknięte pozycje: {closed_count}. Ich transakcje są w historii transakcji.",
     "units_avg_cost": "{units} szt. · śr. koszt {average}",
     "could_not_fetch_prices": "Nie udało się pobrać notowań",
     "last": " · ostatnio {last} ({last_2})"

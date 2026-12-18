@@ -329,7 +329,7 @@
   "prices": {
     "prices_and_trades": "Prices and trades",
     "closing_price_in_the_quote": "Closing price in the quote currency. ▲ buy, ▼ sell (at the trade price). Dashed line: average cost.",
-    "position_closed": "position closed",
+    "closed_positions_not_shown": "Closed positions not shown: {closed_count}. Their trades are in the transaction history.",
     "units_avg_cost": "{units} units · avg. cost {average}",
     "could_not_fetch_prices": "Could not fetch prices",
     "last": " · last {last} ({last_2})"

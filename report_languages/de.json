@@ -329,7 +329,7 @@
   "prices": {
     "prices_and_trades": "Kurse und Transaktionen",
     "closing_price_in_the_quote": "Schlusskurs in der Notierungswährung. ▲ Kauf, ▼ Verkauf (zum Transaktionskurs). Gestrichelte Linie: durchschnittlicher Einstandskurs.",
-    "position_closed": "Position geschlossen",
+    "closed_positions_not_shown": "Nicht gezeigte geschlossene Positionen: {closed_count}. Ihre Transaktionen stehen in der Transaktionshistorie.",
     "units_avg_cost": "{units} Stück · Ø Einstandskurs {average}",
     "could_not_fetch_prices": "Kurse konnten nicht abgerufen werden",
     "last": " · zuletzt {last} ({last_2})"

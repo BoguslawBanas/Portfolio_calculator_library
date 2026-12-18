@@ -2393,7 +2393,20 @@ def page_part(summary: dict, item: dict) -> plt.Figure:
 # --------------------------------------------------------------------------------------------
 
 def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force_refresh: bool=False) -> list:
-    tickers=sorted(set(portfolio.ticker_by_isin.values()))
+    """Price charts with the trades marked, only for the stocks/ETFs held today (units summed over every directory, so
+    a ticker sold in one directory but held in another is shown, with all its trades). Closed positions are left out
+    - they have no average cost to compare with, and their trades are in the transaction history - and counted in a
+    note under the last chart. No position held -> no pages."""
+    trades_by_ticker=dict()
+    position_by_ticker=dict()
+    for ticker in sorted(set(portfolio.ticker_by_isin.values())):
+        trades=portfolio.stock_transactions(ticker)
+        units, average=position_from_trades(trades)
+        if average is not None:
+            trades_by_ticker[ticker]=trades
+            position_by_ticker[ticker]=(units, average)
+    closed_count=len(set(portfolio.ticker_by_isin.values()))-len(trades_by_ticker)
+    tickers=list(trades_by_ticker)
     value_by_ticker={row['key']: row['value'] for row in summary['positions']}
     tickers.sort(key=lambda ticker: -value_by_ticker.get(ticker, 0.0))
     currency_by_ticker=dict()
@@ -2410,11 +2423,11 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
             row, column=divmod(position, 2)
             ax=add_axes(fig, 0.09+column*0.47, 0.665-row*0.29, 0.38, 0.19)
             style_axes(ax)
-            trades=portfolio.stock_transactions(ticker)
-            units, average=position_from_trades(trades)
+            trades=trades_by_ticker[ticker]
+            units, average=position_by_ticker[ticker]
             quote=str(currency_by_ticker.get(ticker, '')).upper()
             ax.text(0.0, 1.14, f"{ticker} ({quote})", transform=ax.transAxes, fontsize=9, fontweight='bold', color=INK)
-            held=t('prices.position_closed') if average is None else t('prices.units_avg_cost', units=fmt_number(units, 4), average=fmt_number(average))
+            held=t('prices.units_avg_cost', units=fmt_number(units, 4), average=fmt_number(average))
             try:
                 close=fetch_prices(ticker, trades.index.min()-pd.DateOffset(days=30), cache_dir, force_refresh)
             except Exception as error:
@@ -2424,17 +2437,19 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
                 empty_note(ax, t('prices.could_not_fetch_prices'))
                 continue
             last=float(close.iloc[-1])
-            change='' if average is None else t('prices.last', last=fmt_number(last), last_2=fmt_pct((last/average-1.0)*100.0, 1, True))
+            change=t('prices.last', last=fmt_number(last), last_2=fmt_pct((last/average-1.0)*100.0, 1, True))
             ax.text(0.0, 1.04, held+change, transform=ax.transAxes, fontsize=6.6, color=MUTED)
             ax.plot(close.index, close, color=CATEGORICAL_COLORS[0], lw=1.1)
             for state, marker, color in (('buy', '^', COLOR_GOOD), ('sell', 'v', COLOR_CRITICAL)):
                 marked=trades[trades[Stock.SOURCE_TYPE_COLUMN]==state]
                 if len(marked):
                     ax.scatter(marked.index, marked[Stock.CSV_PRICE_OF_UNIT_COLUMN].astype(float), marker=marker, s=34, color=color, edgecolor='white', lw=0.6, zorder=3)
-            if average is not None:
-                ax.axhline(average, color=MUTED, lw=0.9, ls='--')
+            ax.axhline(average, color=MUTED, lw=0.9, ls='--')
             date_axis(ax)
             number_axis(ax, '', 0 if close.max()>=100 else 2)
+        if number==len(chunks) and closed_count:
+            last_row=(len(chunk)-1)//2
+            notes_block(canvas, 0.665-last_row*0.29-0.045, [t('prices.closed_positions_not_shown', closed_count=closed_count)])
         figures.append(fig)
     return figures
 

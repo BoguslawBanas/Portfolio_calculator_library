@@ -329,7 +329,7 @@
   "prices": {
     "prices_and_trades": "Cours et transactions",
     "closing_price_in_the_quote": "Cours de clôture dans la devise de cotation. ▲ achat, ▼ vente (au prix de la transaction). Ligne pointillée : coût moyen.",
-    "position_closed": "position clôturée",
+    "closed_positions_not_shown": "Positions clôturées non affichées : {closed_count}. Leurs opérations figurent dans l'historique des transactions.",
     "units_avg_cost": "{units} titres · coût moyen {average}",
     "could_not_fetch_prices": "Impossible de récupérer les cours",
     "last": " · dernier {last} ({last_2})"

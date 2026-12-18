@@ -329,7 +329,7 @@
   "prices": {
     "prices_and_trades": "Цены и сделки",
     "closing_price_in_the_quote": "Цена закрытия в валюте котировки. ▲ покупка, ▼ продажа (по цене сделки). Пунктирная линия: средняя стоимость.",
-    "position_closed": "позиция закрыта",
+    "closed_positions_not_shown": "Закрытые позиции не показаны: {closed_count}. Их сделки есть в истории операций.",
     "units_avg_cost": "{units} шт. · средняя стоимость {average}",
     "could_not_fetch_prices": "Не удалось получить цены",
     "last": " · последняя {last} ({last_2})"
