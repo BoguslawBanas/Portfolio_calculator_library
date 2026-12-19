@@ -193,6 +193,7 @@
     "purchased": "gekauft am {bought:%Y-%m-%d}",
     "at_the_closing_price": "zum Schlusskurs",
     "fee": "Gebühr {fee}",
+    "interest_period": "Zinsen, Periode {period}/{periods}",
     "transaction_history": "Transaktionshistorie",
     "operations": "Vorgänge: {transactions_count}",
     "date": "Datum",

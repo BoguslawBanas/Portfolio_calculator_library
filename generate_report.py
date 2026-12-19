@@ -1820,6 +1820,15 @@ def collect_transactions(portfolio: Portfolio) -> list:
             for (bought, code), cancellations in source.cancellations.items():
                 for cancel_date, units in cancellations:
                     add(cancel_date, directory, code, 'early_redemption', units, currency='PLN', note=t('transactions.purchased', bought=bought))
+            # Interest paid out (ROR/DOR/COI), as the Treasury pays it: gross in PLN plus the tax
+            # withheld, the same two operations a stock dividend has.
+            for _, payout in source.interest_payouts.iterrows():
+                code=payout[source.PAYOUT_ISIN_COLUMN]
+                add(payout[source.PAYOUT_DATE_COLUMN], directory, code, 'dividend', payout[source.PAYOUT_UNITS_COLUMN],
+                    amount=payout[source.PAYOUT_GROSS_COLUMN], currency=source.NATIVE_CURRENCY,
+                    note=t('transactions.interest_period', period=payout[source.PAYOUT_PERIOD_COLUMN], periods=payout[source.PAYOUT_PERIODS_COLUMN]))
+                if payout[source.PAYOUT_TAX_COLUMN]:
+                    add(payout[source.PAYOUT_DATE_COLUMN], directory, code, 'dividend_tax', amount=payout[source.PAYOUT_TAX_COLUMN], currency=source.NATIVE_CURRENCY)
             continue
 
         for _, row in source.dataframe.iterrows():

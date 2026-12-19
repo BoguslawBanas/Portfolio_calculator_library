@@ -83,6 +83,11 @@ or file layout.
     reduces principal (`Realized_profit` negative). In the first period it is floored as before.
   - `Portfolio.DIVIDEND_COLUMN`, `Plot.revenue_plot`/`dividend_income_plot` and the report's
     dividend figures include bond interest paid out.
+  - `PolishRetailBonds.interest_payouts`: one row per holding and payout (date, isin, purchase
+    date, period of periods, units, gross and tax in PLN). The report lists each payout in the
+    transaction history as a dividend and its tax (note "interest, period 3/12", new text
+    `transactions.interest_period` in every language file), so the "Dividends by instrument"
+    table shows the bond issues too.
   - Bonds cache tag bumped to `bonds-v8`.
 
 ## [0.6.3] - 2026-12-18

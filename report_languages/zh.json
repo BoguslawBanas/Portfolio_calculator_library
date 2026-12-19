@@ -203,6 +203,7 @@
     "purchased": "购买于 {bought:%Y-%m-%d}",
     "at_the_closing_price": "按收盘价",
     "fee": "手续费 {fee}",
+    "interest_period": "利息，第 {period}/{periods} 期",
     "transaction_history": "交易记录",
     "operations": "操作数：{transactions_count}",
     "date": "日期",

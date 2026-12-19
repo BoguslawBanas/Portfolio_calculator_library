@@ -193,6 +193,7 @@
     "purchased": "zakup {bought:%Y-%m-%d}",
     "at_the_closing_price": "wg kursu zamknięcia",
     "fee": "prowizja {fee}",
+    "interest_period": "odsetki, okres {period}/{periods}",
     "transaction_history": "Historia transakcji",
     "operations": "Operacji: {transactions_count}",
     "date": "Data",

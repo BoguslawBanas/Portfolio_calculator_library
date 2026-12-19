@@ -109,6 +109,20 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
     CSV_INFLATION_COLUMN='inflation'
     CSV_CANCEL_DATE_COLUMN='cancel_date'
 
+    # --- Output: self.interest_payouts columns - one row per holding (buy.csv row) and payout of a
+    # type that pays its interest out (see _pays_interest_out). Amounts in PLN (NATIVE_CURRENCY,
+    # what the Treasury pays), Decimal: gross interest of the period and the tax withheld from it
+    # (tax_rate). DIVIDEND_COLUMN is the same money net of tax, in currency_to, cumulative - it
+    # can differ from these by a cent of rounding. ---
+    PAYOUT_DATE_COLUMN='date'
+    PAYOUT_ISIN_COLUMN='isin'
+    PAYOUT_PURCHASE_DATE_COLUMN='purchase_date'
+    PAYOUT_PERIOD_COLUMN='period'
+    PAYOUT_PERIODS_COLUMN='periods'
+    PAYOUT_UNITS_COLUMN='amount_of_units'
+    PAYOUT_GROSS_COLUMN='gross'
+    PAYOUT_TAX_COLUMN='tax'
+
     NOMINAL_VALUE=100.0  # zł per bond, every type (every list emisyjny's ust. 2)
     NATIVE_CURRENCY='PLN'  # every bond is issued in PLN — see module docstring
     TAX_RATE=19.0  # % 'podatek Belki', asserted per module docstring. Default for the tax_rate
@@ -204,8 +218,8 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
                     # Explicit shape check, not bare unpacking in try/except: a stale entry that's
                     # some other 4-shaped value would unpack without raising, silently assigning
                     # garbage - safer to recompute than to crash or misinterpret it.
-                    if isinstance(cached, tuple) and len(cached)==4:
-                        self.data, type_dataframes, invested_by_type, lifetime_invested_by_type=cached
+                    if isinstance(cached, tuple) and len(cached)==5:
+                        self.data, type_dataframes, invested_by_type, lifetime_invested_by_type, self.interest_payouts=cached
                     else:
                         cached=None
 
@@ -215,9 +229,9 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
             # _compute_data/_bond_dataframe apply conversion unconditionally. Routed through
             # get_cached_currency so this pair is reused when shared with another source.
             currency=get_cached_currency(currency_cache, self.NATIVE_CURRENCY, currency_to, self.dataframe.index.min(), cache_dir=cache_dir, force_refresh=force_refresh)
-            self.data, type_dataframes, invested_by_type, lifetime_invested_by_type=self._compute_data(today, currency, progress_callback)
+            self.data, type_dataframes, invested_by_type, lifetime_invested_by_type, self.interest_payouts=self._compute_data(today, currency, progress_callback)
             if cache is not None:
-                cache.set(cache_key, (self.data, type_dataframes, invested_by_type, lifetime_invested_by_type))
+                cache.set(cache_key, (self.data, type_dataframes, invested_by_type, lifetime_invested_by_type, self.interest_payouts))
         elif progress_callback is not None:
             progress_callback()
 
@@ -354,7 +368,8 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         return tranches
 
     def _compute_data(self, today: datetime, currency: Currency, progress_callback: Callable[[], None]=None) -> tuple:
-        """Returns (merged_dataframe, type_dataframes, invested_by_type, lifetime_invested_by_type):
+        """Returns (merged_dataframe, type_dataframes, invested_by_type, lifetime_invested_by_type,
+        interest_payouts):
         - merged_dataframe: the whole-portfolio DataFrame (self.data).
         - type_dataframes: {bond-type code: merged DataFrame} for that type alone, used for
           distribution_by_ticker_current_value/_revenue.
@@ -366,7 +381,9 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
           own total_money_invested carries. Accumulated per-holding (see _bond_dataframe's own
           lifetime_invested), not read off a column, since a matured MONEY_INVESTED_COLUMN is
           already 0. Feeds total_money_invested/distribution_by_ticker.
-        All four are cached together (see __init__)."""
+        - interest_payouts: self.interest_payouts (see the PAYOUT_* columns), a partially
+          cancelled holding's tranches summed back into one row per payout, sorted by date.
+        All five are cached together (see __init__)."""
         # Numpy arrays pulled out up front matters less here than in Stock - this loop runs once
         # per HOLDING (a handful, not hundreds); the real cost is _bond_dataframe's own accrual math.
         codes=self.dataframe[self.CSV_TICKER_COLUMN].str[:3].to_numpy()
@@ -380,6 +397,7 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         bonds_by_type=dict()
         invested_by_type=dict()
         lifetime_invested_by_type=dict()
+        payouts=list()
         for i in range(len(self.dataframe)):
             code=codes[i]
             if code not in self.bond_types:
@@ -392,11 +410,14 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
                 self._bond_dataframe(code, tranche_amount, initial_coupons[i], additional_coupons[i], dates[i], today, is_swapped, currency, tranche_cancel_date)
                 for tranche_amount, tranche_cancel_date in tranches
             ]
-            tranche_dataframes=[df for df, _ in tranche_results]
+            tranche_dataframes=[df for df, _, _ in tranche_results]
             # Summing each tranche's own lifetime_invested reconstructs the whole holding's cost
             # basis exactly - price_per_bond/fx_at_purchase are identical across tranches, and
             # tranche amounts sum back to amounts[i].
-            lifetime_invested_by_type[code]=lifetime_invested_by_type.get(code, Decimal('0'))+sum(lifetime_invested for _, lifetime_invested in tranche_results)
+            lifetime_invested_by_type[code]=lifetime_invested_by_type.get(code, Decimal('0'))+sum(lifetime_invested for _, lifetime_invested, _ in tranche_results)
+            for (tranche_amount, _), (_, _, tranche_payouts) in zip(tranches, tranche_results):
+                for payout_date, period, gross in tranche_payouts:
+                    payouts.append((payout_date, raw_codes[i], dates[i], period, self.bond_types[code]['num_periods'], float(tranche_amount), gross))
             bond=tranche_dataframes[0] if len(tranche_dataframes)==1 else self.merge(tranche_dataframes)
             bonds_by_type.setdefault(code, list()).append(bond)
 
@@ -406,7 +427,19 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         type_dataframes={code: self.merge(holdings) for code, holdings in bonds_by_type.items()}
         for code, value in type_dataframes.items():
             invested_by_type[code]=value[self.MONEY_INVESTED_COLUMN].iloc[-1]
-        return self.merge(list(type_dataframes.values())), type_dataframes, invested_by_type, lifetime_invested_by_type
+        return self.merge(list(type_dataframes.values())), type_dataframes, invested_by_type, lifetime_invested_by_type, self._payouts_frame(payouts)
+
+    def _payouts_frame(self, payouts: list) -> pd.DataFrame:
+        """self.interest_payouts from (date, isin, purchase date, period, periods, units, gross PLN)
+        tuples, one per tranche: tranches of one holding paid on the same day are summed (units and
+        gross), then gross and tax are rounded to grosze and stored as Decimal."""
+        key=[self.PAYOUT_DATE_COLUMN, self.PAYOUT_ISIN_COLUMN, self.PAYOUT_PURCHASE_DATE_COLUMN, self.PAYOUT_PERIOD_COLUMN, self.PAYOUT_PERIODS_COLUMN]
+        frame=pd.DataFrame(payouts, columns=key+[self.PAYOUT_UNITS_COLUMN, self.PAYOUT_GROSS_COLUMN])
+        frame=frame.groupby(key, as_index=False, sort=False).sum().sort_values([self.PAYOUT_DATE_COLUMN, self.PAYOUT_ISIN_COLUMN], kind='stable').reset_index(drop=True)
+        gross=frame[self.PAYOUT_GROSS_COLUMN].to_numpy(dtype=float)
+        frame[self.PAYOUT_GROSS_COLUMN]=money_array(gross)
+        frame[self.PAYOUT_TAX_COLUMN]=money_array(gross*self.tax_rate/100.0)
+        return frame
 
     def _external_rate(self, source: str, period_start: pd.Timestamp) -> float:
         """The published rate feeding a period-2-onward rate, before that period's own margin -
@@ -490,6 +523,7 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         # once so the multiply/cumsum below are numpy end to end.
         maturity_index=pd.date_range(start=start_date, periods=n_days)
         fx_rates=currency.data.loc[maturity_index, Currency.CLOSE_COLUMN].to_numpy()
+        daily_interest_pln=daily_interest
         daily_interest=daily_interest*fx_rates
 
         # Redemption value is always based on NOMINAL_VALUE regardless of what was actually paid,
@@ -508,15 +542,21 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         # until the next payout. Profit (accrued_profit) is unchanged by a payout - the money only
         # moves from Profit_without_dividends to DIVIDEND_COLUMN. A cancellation's own day is no
         # payout, even when it is a period's last day: that interest is settled with the fee below.
+        # payouts: (date, period number from 1, gross interest in PLN) per payout, for
+        # self.interest_payouts - in PLN, before FX, as the Treasury pays it.
         dividend=np.zeros(n_days)
+        payouts=list()
         pays_out=self._pays_interest_out(config)
         if pays_out:
             payout_days=np.full(n_days, -1)
+            first_day=0
             for period in range(num_periods):
                 last_day=(start_date+pd.DateOffset(months=period_months*(period+1))-start_date).days-1
                 if last_day>n_days-1 or (cancelled and last_day==n_days-1):
                     break
                 payout_days[last_day]=last_day
+                payouts.append((start_date+pd.Timedelta(days=last_day), period+1, float(daily_interest_pln[first_day:last_day+1].sum())))
+                first_day=last_day+1
             payout_days=np.maximum.accumulate(payout_days)
             dividend=np.where(payout_days>=0, net_interest[np.maximum(payout_days, 0)], 0.0)
 
@@ -573,4 +613,4 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         # carries. Returned alongside the DataFrame since summing a partially-cancelled holding's
         # tranches needs this even once MONEY_INVESTED_COLUMN has dropped to 0.
         lifetime_invested=to_money(amount_of_bonds*price_per_bond*fx_at_purchase)
-        return dataframe, lifetime_invested
+        return dataframe, lifetime_invested, payouts

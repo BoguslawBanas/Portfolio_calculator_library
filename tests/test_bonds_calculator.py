@@ -1475,3 +1475,99 @@ def test_a_payout_is_money_taken_out_of_the_portfolio(make_source_dir):
     assert abs(data.loc[payout, Portfolio.PROFIT_COLUMN]-data.loc[previous, Portfolio.PROFIT_COLUMN]-daily_gain)<=Decimal('0.02')
     assert data[Portfolio.TWR_COLUMN].iloc[-1]>0
     assert float(portfolio.total_capital_invested)==pytest.approx(10*PolishRetailBonds.NOMINAL_VALUE)
+
+
+# --- interest_payouts: one row per holding and payout, in PLN ---
+
+def test_interest_payouts_list_every_paid_month_with_gross_and_tax(make_source_dir):
+    """A full period's gross interest is N * rate / 12 for ROR, whatever the month's length; the
+    net of all payouts matches DIVIDEND_COLUMN (PLN, so no FX), up to a cent of rounding each."""
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,10,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    bonds=PolishRetailBonds(bonds_dir)
+    payouts=bonds.interest_payouts
+
+    expected_days=[pd.Timestamp(start)+pd.DateOffset(months=k)-pd.DateOffset(days=1) for k in range(1, 13)]
+    expected_days=[day for day in expected_days if day<=bonds.data.index[-1]]
+    assert list(payouts[PolishRetailBonds.PAYOUT_DATE_COLUMN])==expected_days
+    assert list(payouts[PolishRetailBonds.PAYOUT_PERIOD_COLUMN])==list(range(1, len(expected_days)+1))
+    assert (payouts[PolishRetailBonds.PAYOUT_PERIODS_COLUMN]==12).all()
+    assert (payouts[PolishRetailBonds.PAYOUT_ISIN_COLUMN]=='ROR0927').all()
+    assert (payouts[PolishRetailBonds.PAYOUT_PURCHASE_DATE_COLUMN]==pd.Timestamp(start)).all()
+    assert (payouts[PolishRetailBonds.PAYOUT_UNITS_COLUMN]==10).all()
+
+    gross=[float(value) for value in payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN]]
+    assert gross[0]==pytest.approx(round(1000*4.0/100/12, 2))
+    assert gross[1:]==[pytest.approx(round(1000*(6.0+0.5)/100/12, 2))]*(len(gross)-1)
+    tax=[float(value) for value in payouts[PolishRetailBonds.PAYOUT_TAX_COLUMN]]
+    assert tax==[pytest.approx(round(value*0.19, 2), abs=0.011) for value in gross]
+
+    net=sum(g-t for g, t in zip(gross, tax))
+    assert float(bonds.data[PolishRetailBonds.DIVIDEND_COLUMN].iloc[-1])==pytest.approx(net, abs=0.011*len(gross))
+
+
+def test_interest_payouts_sum_a_partially_cancelled_holdings_tranches(make_source_dir):
+    """Before the cancellation both tranches pay - one row with all 10 units; after it only the
+    6 units still held. The cancellation itself is no payout."""
+    start=date.today()-timedelta(days=200)
+    cancel_date=pd.Timestamp(start)+pd.DateOffset(months=2)+pd.DateOffset(days=5)
+    bonds_dir=make_bonds_dir(
+        make_source_dir,
+        buy_csv=(
+            "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+            f"{start.isoformat()},ROR0927,10,0.5,4.0,False\n"
+        ),
+        rate_row="01-2020,6.0\n",
+        cancel_csv=(
+            "date,isin,cancel_date,amount_of_units\n"
+            f"{start.isoformat()},ROR0927,{cancel_date.date().isoformat()},4\n"
+        ),
+    )
+    payouts=PolishRetailBonds(bonds_dir).interest_payouts
+
+    assert payouts[PolishRetailBonds.PAYOUT_DATE_COLUMN].is_unique
+    units=list(payouts[PolishRetailBonds.PAYOUT_UNITS_COLUMN])
+    assert units[:2]==[10, 10]
+    assert set(units[2:])=={6}
+    assert float(payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN].iloc[1])==pytest.approx(round(1000*6.5/100/12, 2))
+    assert float(payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN].iloc[2])==pytest.approx(round(600*6.5/100/12, 2))
+
+
+def test_interest_payouts_are_empty_for_types_paying_at_redemption_and_untaxed_with_tax_rate_zero(make_source_dir):
+    start=date.today()-timedelta(days=500)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},EDO0135,1,1.0,5.0,False\n"
+        f"{start.isoformat()},COI0929,1,1.25,5.0,False\n"
+    ))
+    payouts=PolishRetailBonds(bonds_dir, tax_rate=0.0).interest_payouts
+
+    assert set(payouts[PolishRetailBonds.PAYOUT_ISIN_COLUMN])=={'COI0929'}
+    assert len(payouts)==1  # COI's first year; EDO pays at redemption
+    assert payouts[PolishRetailBonds.PAYOUT_TAX_COLUMN].iloc[0]==0
+    assert float(payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN].iloc[0])==pytest.approx(5.0)
+
+    only_edo=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},EDO0135,1,1.0,5.0,False\n"
+    ))
+    empty=PolishRetailBonds(only_edo).interest_payouts
+    assert empty.empty
+    assert list(empty.columns)==[PolishRetailBonds.PAYOUT_DATE_COLUMN, PolishRetailBonds.PAYOUT_ISIN_COLUMN, PolishRetailBonds.PAYOUT_PURCHASE_DATE_COLUMN,
+                                 PolishRetailBonds.PAYOUT_PERIOD_COLUMN, PolishRetailBonds.PAYOUT_PERIODS_COLUMN, PolishRetailBonds.PAYOUT_UNITS_COLUMN,
+                                 PolishRetailBonds.PAYOUT_GROSS_COLUMN, PolishRetailBonds.PAYOUT_TAX_COLUMN]
+
+
+def test_interest_payouts_survive_the_disk_cache(make_source_dir, cache_dir):
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    fresh=PolishRetailBonds(bonds_dir, cache_dir=cache_dir).interest_payouts
+    cached=PolishRetailBonds(bonds_dir, cache_dir=cache_dir).interest_payouts
+    assert len(fresh)>0
+    pd.testing.assert_frame_equal(fresh, cached)

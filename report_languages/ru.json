@@ -193,6 +193,7 @@
     "purchased": "куплена {bought:%Y-%m-%d}",
     "at_the_closing_price": "по цене закрытия",
     "fee": "комиссия {fee}",
+    "interest_period": "проценты, период {period}/{periods}",
     "transaction_history": "История операций",
     "operations": "Операций: {transactions_count}",
     "date": "Дата",
