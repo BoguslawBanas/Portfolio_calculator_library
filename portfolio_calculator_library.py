@@ -27,8 +27,8 @@ class Portfolio(IrrMixin, ReprMixin):
     MONEY_INVESTED_COLUMN='Money_invested'
     PROFIT_WITHOUT_DIVIDEND_COLUMN='Profit_without_dividends'
     PROFIT_COLUMN='Profit'
-    # Only present when a Stock source contributed - read via self.data.get(DIVIDEND_COLUMN,
-    # 0.0), not [].
+    # Only present when a Stock or PolishRetailBonds source contributed (bonds: interest paid
+    # out by ROR/DOR/COI) - read via self.data.get(DIVIDEND_COLUMN, 0.0), not [].
     DIVIDEND_COLUMN='Dividend'
     # Estimated fund fees paid so far (see Stock.TER_COST_COLUMN) - like DIVIDEND_COLUMN, only
     # present when a Stock source contributed, so read it via .get()/an `in` check.

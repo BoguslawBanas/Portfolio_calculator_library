@@ -241,7 +241,7 @@ class Plot:
         Reads self.portfolio.data, not .portfolio, so a resample() doesn't affect it.
         include_dividends: True - single 'Revenue' line (Profit as-is); False - two lines,
         dividends backed out of revenue and shown separately. DIVIDEND_COLUMN defaults to 0 if
-        absent (no Stock source).
+        absent (no Stock or bonds source).
         benchmark: optional Benchmark (from Portfolio.simulate_benchmark) to overlay - its own
         Profit, reindexed (ffill) onto this portfolio's own dates, as an extra line.
         benchmark_name: legend label for the benchmark's line, used only when benchmark is given."""
@@ -350,7 +350,8 @@ class Plot:
     def dividend_income_plot(self, resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_MONTHLY, path_to_save_fig: str=None):
         """Dividends actually received per resample_rule period, as bars - Dividend's cumulative
         series diffed and summed per bucket - unlike revenue_plot's cumulative dividend line.
-        DIVIDEND_COLUMN defaults to 0 if absent (no Stock source). By period only, not by ticker -
+        DIVIDEND_COLUMN defaults to 0 if absent (no Stock or bonds source); bond interest paid out
+        (ROR/DOR/COI) counts. By period only, not by ticker -
         DIVIDEND_COLUMN is already summed across every ticker by the time it reaches
         self.portfolio.data, and Portfolio doesn't separately retain a per-ticker daily series.
         Reads self.portfolio.data, not .portfolio, so - like revenue_plot - a resample() doesn't

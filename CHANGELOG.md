@@ -68,6 +68,22 @@ or file layout.
     `IrrMixin` needs a `CASH_FLOW_COLUMN` and a `_market_value()`; `calculate_irr()` no longer adds a
     `Total_money` column, and the `PREV_MONEY_INVESTED_COLUMN`/`TOTAL_MONEY_COLUMN`/`CASHFLOW_COLUMN`
     constants are gone.
+- **Bond interest paid out as dividends.** `ROR`/`DOR` (monthly) and `COI` (yearly) pay each
+  period's interest out on the period's last day, as their *listy emisyjne* say, but
+  `PolishRetailBonds` kept it in `Profit_without_dividends` until redemption, so current value
+  included interest already received and TWR was off. `PolishRetailBonds` now has a `Dividend`
+  column (interest paid out, net of tax, cumulative; 0 for `OTS` and the compounding types, which
+  pay at redemption): on a payout day the interest moves from `Profit_without_dividends` to
+  `Dividend`, `Profit` is unchanged, and `Portfolio`'s `Cash_flow` shows it as money taken out.
+  - `Realized_profit` = `Profit - Profit_without_dividends - Dividend`: for these types only the
+    swap discount and an early redemption's settlement are realized at the end.
+    `Profit_without_realized`/`Profit_excluding_dividends` follow `Stock`'s pattern.
+  - Early redemption of `ROR`/`DOR`/`COI` after the first period: the fee is no longer floored at
+    0. The interest already paid stays paid, so a fee larger than the running period's interest
+    reduces principal (`Realized_profit` negative). In the first period it is floored as before.
+  - `Portfolio.DIVIDEND_COLUMN`, `Plot.revenue_plot`/`dividend_income_plot` and the report's
+    dividend figures include bond interest paid out.
+  - Bonds cache tag bumped to `bonds-v8`.
 
 ## [0.6.3] - 2026-12-18
 

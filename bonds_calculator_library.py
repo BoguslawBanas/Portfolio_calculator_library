@@ -20,7 +20,9 @@ one of those eight follows one of two accrual shapes:
 - "flat": each period's interest is paid out at the period's end, off the bond's fixed
   NOMINAL_VALUE (not compounded) - O = N*r/100*a/(D*F), where r is that period's annual rate, a
   is days elapsed in the period so far, D is days in the period, F is periods/year. ROR, DOR,
-  COI use this shape.
+  COI use this shape, and pay each period's interest (net of tax) out on the period's last day:
+  it moves from Profit_without_dividends to DIVIDEND_COLUMN, so current value holds only the
+  interest accrued in the running period (see _pays_interest_out).
 - "compounding": interest is only ever paid at final redemption, each period's base is the
   previous period's base plus its own interest - W = N*(1+r_1)*(1+r_2)*...*(1+r_k). TOS, ROS,
   EDO, ROD use this shape; day-to-day, the currently-accruing period still adds a flat per-day
@@ -50,7 +52,9 @@ once in cancel.csv; tranches are built in cancel_date order regardless of file o
 A cancelled tranche's frozen Profit isn't just the plain held-to-maturity accrual: real early
 redemption (przedterminowy wykup) pays gross accrued interest minus a per-bond redemption fee
 (BOND_TYPES' early_redemption_fee), applied once on cancel_date, floored at 0 (never eats into
-principal). OTS forfeits ALL interest accrued that period instead of a flat zł fee - modeled as
+principal) - except for a type that pays its interest out (ROR/DOR/COI) cancelled after its
+first period: the interest already paid can't be taken back, so the fee is taken from the
+running period's interest and, beyond it, from principal. OTS forfeits ALL interest accrued that period instead of a flat zł fee - modeled as
 early_redemption_fee=inf, reduced to 0 by the same floor formula. Every other type's fee is a
 typical zł/bond figure, not transcribed from a specific issuance - treat it like swap_discount:
 worth double-checking against an authoritative source, overridable via bond_types_json.
@@ -74,22 +78,24 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
     # PROFIT_WITHOUT_DIVIDEND_COLUMN and PROFIT_COLUMN track together while held, but diverge at
     # maturity: PROFIT_WITHOUT_DIVIDEND_COLUMN (unrealized) drops to 0, PROFIT_COLUMN (realized)
     # freezes at its final value - see _bond_dataframe. REALIZED_PROFIT_COLUMN is derived from
-    # those two, not accrued independently. No DIVIDEND_COLUMN - bonds pay no real per-payment
-    # dividend, matching Commodity/Crypto's precedent of not faking one. ---
+    # those and DIVIDEND_COLUMN, not accrued independently. ---
     MONEY_INVESTED_COLUMN='Money_invested'
     PROFIT_WITHOUT_DIVIDEND_COLUMN='Profit_without_dividends'
     PROFIT_COLUMN='Profit'
-    # Bond interest/redemption proceeds, matching Stock/Commodity/Crypto's Realized_profit: 0
-    # while held, then jumps once - at maturity/cancellation - to everything ever accrued
-    # (interest plus, if is_swapped, the swap discount) and freezes, mirroring real cash flow:
-    # nothing paid until redemption, then it all is, recognized once per event. See
-    # _bond_dataframe.
+    # Interest paid out during the bond's life, net of tax, cumulative - only the types that pay
+    # each period's interest out (ROR/DOR/COI, see _pays_interest_out): a step up on every
+    # period's last day. 0 for every other type (it's in the column anyway, so every bonds
+    # DataFrame has one shape).
+    DIVIDEND_COLUMN='Dividend'
+    # Bond redemption proceeds, matching Stock/Commodity/Crypto's Realized_profit: 0 while held,
+    # then jumps once - at maturity/cancellation - to whatever was earned and not already paid
+    # out as DIVIDEND_COLUMN (a compounding type's whole interest, the swap discount if
+    # is_swapped, an early redemption's running-period interest minus the fee - which can be
+    # negative, see _bond_dataframe) and freezes.
     REALIZED_PROFIT_COLUMN='Realized_profit'
-    # Excludes gain already locked in (REALIZED_PROFIT_COLUMN) - equals PROFIT_WITHOUT_DIVIDEND_
-    # COLUMN, no real dividend to add back - the "no dividends" pattern Commodity/Crypto use.
+    # PROFIT_WITHOUT_DIVIDEND_COLUMN + DIVIDEND_COLUMN, PROFIT_COLUMN - DIVIDEND_COLUMN: Stock's
+    # three-term pattern.
     PROFIT_WITHOUT_REALIZED_COLUMN='Profit_without_realized'
-    # Excludes only dividends, keeping realized profit - equals PROFIT_COLUMN, no real dividend
-    # to exclude.
     PROFIT_EXCLUDING_DIVIDEND_COLUMN='Profit_excluding_dividends'
 
     # --- Input: columns read from buy.csv / interest_rate.csv / inflation_rate.csv / cancel.csv. ---
@@ -191,7 +197,7 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
             # folded in the same way, sentinel string when absent.
             cancel_component=DiskCache.hash_file(cancel_path) if os.path.exists(cancel_path) else 'no-cancellations'
             bond_types_component=DiskCache.hash_file(bond_types_json) if bond_types_json is not None else 'default-bond-types'
-            cache_key=DiskCache.make_key('bonds-v7', currency_to.upper(), tax_rate, bond_types_component, DiskCache.hash_file(buy_path), DiskCache.hash_file(interest_rate_path), DiskCache.hash_file(inflation_rate_path), cancel_component)
+            cache_key=DiskCache.make_key('bonds-v8', currency_to.upper(), tax_rate, bond_types_component, DiskCache.hash_file(buy_path), DiskCache.hash_file(interest_rate_path), DiskCache.hash_file(inflation_rate_path), cancel_component)
             if not force_refresh:
                 cached=cache.get(cache_key)
                 if cached is not None:
@@ -416,6 +422,14 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
             raw=self.inflation_rate_data.loc[lookup_date, self.CSV_INFLATION_COLUMN]
         return max(raw, 0.0)
 
+    @staticmethod
+    def _pays_interest_out(config: dict) -> bool:
+        """Whether a type pays each period's interest out on the period's last day (ROR, DOR,
+        COI): the flat types with more than one period. OTS's single period is paid together
+        with principal at redemption, and the compounding types pay everything at redemption -
+        both keep it in Profit_without_dividends until then."""
+        return not config['compounding'] and config['num_periods']>1
+
     def _bond_dataframe(self, code: str, amount_of_bonds: float, initial_coupon: float, additional_coupon: float, start_date: pd.Timestamp, today: datetime, is_swapped: bool, currency: Currency, cancel_date: pd.Timestamp=None) -> tuple:
         config=self.bond_types[code]
         period_months=config['period_months']
@@ -483,31 +497,58 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
         # Money_invested + Profit = current total value true up to maturity. Untaxed: it's a
         # purchase-price discount, not interest income. Converted at fx_at_purchase, same "locked
         # in when it happened" reason as Money_invested below.
-        accrued_profit=np.round(np.cumsum(daily_interest)*(1-self.tax_rate/100.0), 2)+amount_of_bonds*discount*fx_at_purchase
+        net_interest=np.round(np.cumsum(daily_interest)*(1-self.tax_rate/100.0), 2)
+        accrued_profit=net_interest+amount_of_bonds*discount*fx_at_purchase
+        # last_accrual_date==cancel_date (not just "is not None") confirms the cancellation
+        # actually governed this tranche's cutoff, not natural maturity/today.
+        cancelled=cancel_date is not None and last_accrual_date==cancel_date
+
+        # Interest paid out (ROR/DOR/COI): on each period's last day the interest accrued so far
+        # (net of tax, cumulative - net_interest there) becomes DIVIDEND_COLUMN, carried forward
+        # until the next payout. Profit (accrued_profit) is unchanged by a payout - the money only
+        # moves from Profit_without_dividends to DIVIDEND_COLUMN. A cancellation's own day is no
+        # payout, even when it is a period's last day: that interest is settled with the fee below.
+        dividend=np.zeros(n_days)
+        pays_out=self._pays_interest_out(config)
+        if pays_out:
+            payout_days=np.full(n_days, -1)
+            for period in range(num_periods):
+                last_day=(start_date+pd.DateOffset(months=period_months*(period+1))-start_date).days-1
+                if last_day>n_days-1 or (cancelled and last_day==n_days-1):
+                    break
+                payout_days[last_day]=last_day
+            payout_days=np.maximum.accumulate(payout_days)
+            dividend=np.where(payout_days>=0, net_interest[np.maximum(payout_days, 0)], 0.0)
 
         # A genuine early redemption pays gross accrued interest minus early_redemption_fee, not
         # the plain held-to-maturity accrual - applied once, to the frozen value every day from
         # cancel_date onward inherits. Floored at 0, so this only reduces interest, never
-        # principal. last_accrual_date==cancel_date (not just "is not None") confirms the
-        # cancellation actually governed this tranche's cutoff, not natural maturity/today.
-        if cancel_date is not None and last_accrual_date==cancel_date:
+        # principal - except for a type that pays its interest out, cancelled after its first
+        # period: the interest already paid stays paid, so the fee comes out of the running
+        # period's interest and, beyond it, out of principal (Profit can drop below the dividends).
+        if cancelled:
             fee=config['early_redemption_fee']*amount_of_bonds*currency.data.loc[cancel_date, Currency.CLOSE_COLUMN]
-            accrued_profit[-1]=round(max(0.0, accrued_profit[-1]-fee), 2)
+            first_period=cancel_date<start_date+pd.DateOffset(months=period_months)
+            floor=0.0 if not pays_out or first_period else -np.inf
+            accrued_profit[-1]=round(max(floor, accrued_profit[-1]-fee), 2)
 
         # Extend to today - a no-op if not yet matured/cancelled. Past accrual_cutoff, the bond
         # has been redeemed: Money_invested and PROFIT_WITHOUT_DIVIDEND_COLUMN drop to 0 (nothing
-        # left held, proceeds became cash, not separately tracked), while Profit freezes at its
-        # final value forever. Mirrors a fully-sold Stock position. n_days is always <= full_days,
+        # left held, proceeds became cash, not separately tracked), while Profit and
+        # DIVIDEND_COLUMN freeze at their final values forever. Mirrors a fully-sold Stock position. n_days is always <= full_days,
         # so every slice below is safe.
         full_index=pd.date_range(start=start_date, end=today)
         full_days=len(full_index)
         money_invested=np.zeros(full_days)
         money_invested[:n_days]=amount_of_bonds*price_per_bond*fx_at_purchase
         profit_without_dividend=np.zeros(full_days)
-        profit_without_dividend[:n_days]=accrued_profit
+        profit_without_dividend[:n_days]=accrued_profit-dividend
         profit=np.empty(full_days)
         profit[:n_days]=accrued_profit
         profit[n_days:]=accrued_profit[-1]
+        paid_out=np.empty(full_days)
+        paid_out[:n_days]=dividend
+        paid_out[n_days:]=dividend[-1]
 
         # The whole accrual above (daily_interest/accrued_profit/money_invested/profit) stays
         # float/numpy end to end - that's the vectorized hot path this method is built around.
@@ -517,15 +558,15 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
             self.MONEY_INVESTED_COLUMN: money_array(money_invested),
             self.PROFIT_WITHOUT_DIVIDEND_COLUMN: money_array(profit_without_dividend),
             self.PROFIT_COLUMN: money_array(profit),
+            self.DIVIDEND_COLUMN: money_array(paid_out),
         }, index=full_index)
         # Derived, not accrued independently: 0 while PROFIT_WITHOUT_DIVIDEND_COLUMN still
-        # carries the fluctuating accrued value, then whatever it just dropped the moment it
+        # carries the accrued value not yet paid out, then whatever it just dropped the moment it
         # hits 0 - always consistent with PROFIT_COLUMN=PROFIT_WITHOUT_DIVIDEND_COLUMN+
-        # REALIZED_PROFIT_COLUMN. PROFIT_WITHOUT_REALIZED_COLUMN/PROFIT_EXCLUDING_DIVIDEND_COLUMN
-        # follow Commodity/Crypto's "no dividends" pattern, not Stock's three-term one.
-        dataframe[self.REALIZED_PROFIT_COLUMN]=dataframe[self.PROFIT_COLUMN]-dataframe[self.PROFIT_WITHOUT_DIVIDEND_COLUMN]
-        dataframe[self.PROFIT_WITHOUT_REALIZED_COLUMN]=dataframe[self.PROFIT_WITHOUT_DIVIDEND_COLUMN]
-        dataframe[self.PROFIT_EXCLUDING_DIVIDEND_COLUMN]=dataframe[self.PROFIT_COLUMN]
+        # DIVIDEND_COLUMN+REALIZED_PROFIT_COLUMN, Stock's three-term pattern.
+        dataframe[self.REALIZED_PROFIT_COLUMN]=dataframe[self.PROFIT_COLUMN]-dataframe[self.PROFIT_WITHOUT_DIVIDEND_COLUMN]-dataframe[self.DIVIDEND_COLUMN]
+        dataframe[self.PROFIT_WITHOUT_REALIZED_COLUMN]=dataframe[self.PROFIT_WITHOUT_DIVIDEND_COLUMN]+dataframe[self.DIVIDEND_COLUMN]
+        dataframe[self.PROFIT_EXCLUDING_DIVIDEND_COLUMN]=dataframe[self.PROFIT_COLUMN]-dataframe[self.DIVIDEND_COLUMN]
 
         # This tranche's own cost basis at purchase, untouched by maturity/cancellation zeroing
         # money_invested above - the "lifetime gross" meaning Stock's total_money_invested

@@ -4,7 +4,6 @@ Known gaps and possible future improvements. Those under 0.7 are planned for tha
 
 ## 0.7
 
-- `ROR` and `DOR` should pay their interest out as dividends. According to their issue letters (`listy emisyjne`), interest is paid on the last day of every monthly period, but `PolishRetailBonds` keeps it in `Profit_without_dividends` until final redemption, so current value includes cash already received and TWR is affected too (total `Profit` is right). Paying it out also means the early redemption fee can reduce principal after the first period. `COI` pays out yearly and has the same problem - to be decided whether it is changed along with them
 - A `currency_conversion` column in `buy.csv`, alongside `fee`, for the cost of converting currencies: buys are converted at the market rate of the day, which leaves out what the broker charges on top. Still to decide what the column holds. A percentage gives the same result as adding it to `fee`; recording what was actually paid (amount and currency, as `Commodity` does with `Money_invested`/`currency`) gives an exact cost basis, and then sells and dividends need the same
 
 ## Features & correctness
