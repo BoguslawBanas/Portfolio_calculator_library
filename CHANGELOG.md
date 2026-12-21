@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-21
 
 ### Changed
 - `Portfolio` and `Benchmark` compute their IRR at construction, as they already did `Twr`: the
