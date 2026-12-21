@@ -17,10 +17,10 @@ from .currency_calculator_library import get_cached_currency
 from .cache_library import DiskCache
 from .price_source_library import PriceSource
 from .concurrency_library import Concurrency
-from .calculator_mixins import ReprMixin, MergeMixin, TickerSplitMixin, CapitalInvestedMixin, to_money, money_array
+from .calculator_mixins import ReprMixin, TickerSplitMixin, CapitalInvestedMixin, to_money, money_array, merge_dataframes
 
 
-class Crypto(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
+class Crypto(TickerSplitMixin, CapitalInvestedMixin, ReprMixin):
     # --- Output: self.data / working DataFrame columns. Every column except REALIZED_PROFIT_/
     # UNITS_/CLOSE_COLUMN forms the shared DataFrame contract every asset-type calculator
     # normalizes to (see Stock). ---
@@ -176,7 +176,7 @@ class Crypto(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
 
         self._set_capital_invested(computed_by_symbol)
 
-        self.data=self.merge(dataframes_2)
+        self.data=merge_dataframes(dataframes_2)
 
     @classmethod
     def _load_tickers(cls, tickers_json: str=None) -> dict:

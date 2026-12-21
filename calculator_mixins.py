@@ -101,14 +101,9 @@ class ReprMixin:
         return f"{self.__class__.__name__}(invested={self.total_money_invested:.2f}, current_value={self.total_current_value:.2f}, revenue={self.total_revenue:.2f})"
 
 
-class MergeMixin:
-    """merge(): shared by per-transaction calculators (not Portfolio, which merges source
-    objects, not DataFrames, directly)."""
-
-    @staticmethod
-    def merge(dataframes: list) -> pd.DataFrame:
-        """Sums a list of per-instrument DataFrames by date into one aggregate DataFrame."""
-        return pd.concat(dataframes).groupby(level=0, sort=True).sum().ffill()
+def merge_dataframes(dataframes: list) -> pd.DataFrame:
+    """Sums a list of per-instrument DataFrames by date into one aggregate DataFrame."""
+    return pd.concat(dataframes).groupby(level=0, sort=True).sum().ffill()
 
 
 def peak_capital(net: pd.Series) -> Decimal:

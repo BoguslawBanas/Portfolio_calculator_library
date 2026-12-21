@@ -69,10 +69,10 @@ import pandas as pd
 from datetime import datetime
 from .currency_calculator_library import Currency, get_cached_currency
 from .cache_library import DiskCache
-from .calculator_mixins import ReprMixin, MergeMixin, CapitalInvestedMixin, to_money, money_array
+from .calculator_mixins import ReprMixin, CapitalInvestedMixin, to_money, money_array, merge_dataframes
 
 
-class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
+class PolishRetailBonds(CapitalInvestedMixin, ReprMixin):
     # --- Output: self.data columns. Every column except REALIZED_PROFIT_COLUMN: shared contract
     # (see Stock).
     # PROFIT_WITHOUT_DIVIDEND_COLUMN and PROFIT_COLUMN track together while held, but diverge at
@@ -418,16 +418,16 @@ class PolishRetailBonds(MergeMixin, CapitalInvestedMixin, ReprMixin):
             for (tranche_amount, _), (_, _, tranche_payouts) in zip(tranches, tranche_results):
                 for payout_date, period, gross in tranche_payouts:
                     payouts.append((payout_date, raw_codes[i], dates[i], period, self.bond_types[code]['num_periods'], float(tranche_amount), gross))
-            bond=tranche_dataframes[0] if len(tranche_dataframes)==1 else self.merge(tranche_dataframes)
+            bond=tranche_dataframes[0] if len(tranche_dataframes)==1 else merge_dataframes(tranche_dataframes)
             bonds_by_type.setdefault(code, list()).append(bond)
 
         if progress_callback is not None:
             progress_callback()
 
-        type_dataframes={code: self.merge(holdings) for code, holdings in bonds_by_type.items()}
+        type_dataframes={code: merge_dataframes(holdings) for code, holdings in bonds_by_type.items()}
         for code, value in type_dataframes.items():
             invested_by_type[code]=value[self.MONEY_INVESTED_COLUMN].iloc[-1]
-        return self.merge(list(type_dataframes.values())), type_dataframes, invested_by_type, lifetime_invested_by_type, self._payouts_frame(payouts)
+        return merge_dataframes(list(type_dataframes.values())), type_dataframes, invested_by_type, lifetime_invested_by_type, self._payouts_frame(payouts)
 
     def _payouts_frame(self, payouts: list) -> pd.DataFrame:
         """self.interest_payouts from (date, isin, purchase date, period, periods, units, gross PLN)

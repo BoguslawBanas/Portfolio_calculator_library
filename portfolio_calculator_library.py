@@ -19,7 +19,7 @@ from .benchmark_calculator_library import Benchmark
 from .inflation_calculator_library import Inflation
 from .cache_library import DiskCache
 from .concurrency_library import Concurrency
-from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent, net_contributions, peak_capital, sum_by_day
+from .calculator_mixins import ReprMixin, IrrMixin, to_money, zero_row, twr_percent, net_contributions, peak_capital, sum_by_day, merge_dataframes
 
 
 class Portfolio(IrrMixin, ReprMixin):
@@ -250,9 +250,9 @@ class Portfolio(IrrMixin, ReprMixin):
                     self._absorb_source(part, dir, source, supports_currency=False)
                 portfolio_list.append(source)
 
-        self.data=self.merge(portfolio_list)
+        self.data=Portfolio._prepend_zero_day(merge_dataframes([source.data for source in portfolio_list]))
         net=net_contributions(self.data[self.MONEY_INVESTED_COLUMN], self.data[self.PROFIT_COLUMN], self.data[self.PROFIT_WITHOUT_DIVIDEND_COLUMN])
-        # merge's prepended zero day makes the first real day's change the whole of its flow.
+        # _prepend_zero_day's zero day makes the first real day's change the whole of its flow.
         self.data[self.CASH_FLOW_COLUMN]=net.diff().fillna(Decimal('0'))
         self.data[self.TWR_COLUMN]=twr_percent(self.data[self.CASH_FLOW_COLUMN], self._market_value(), self.data[self.PROFIT_COLUMN])
         # Money-weighted IRR, like Twr computed up front, so self.portfolio always exists.
@@ -606,14 +606,6 @@ class Portfolio(IrrMixin, ReprMixin):
         if asset_type=='crypto':
             return Crypto._load_tickers(tickers_json)[symbol], Crypto.QUOTE_CURRENCY
         raise ValueError(f"Unknown simulate_benchmark asset_type: {asset_type!r} (expected one of {sorted(cls.BENCHMARK_ASSET_TYPES)})")
-
-    @staticmethod
-    def merge(dataframes: list) -> pd.DataFrame:
-        """Sums every constructed source's own .data DataFrame by date into a single portfolio
-        DataFrame. Takes the source objects themselves, not their DataFrames."""
-        list_of_df=[df.data for df in dataframes]
-        merged=pd.concat(list_of_df).groupby(level=0, sort=True).sum().ffill()
-        return Portfolio._prepend_zero_day(merged)
 
     @staticmethod
     def _prepend_zero_day(dataframe: pd.DataFrame) -> pd.DataFrame:
