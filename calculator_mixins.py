@@ -166,15 +166,14 @@ class IrrMixin:
     the terminal value of the IRR (money already paid out is in the cash flows, not in it)."""
 
     @staticmethod
-    def _irr_newton(cashflows: list, guess: float, tol: float=1e-12, max_iter: int=10):
-        cashflows=np.asarray(cashflows, dtype=np.float64)
+    def _irr_newton(cashflows: np.ndarray, guess: float, tol: float=1e-12, max_iter: int=10):
         r=guess
+        t=np.arange(len(cashflows))
 
         for _ in range(max_iter):
-            t=np.arange(len(cashflows))
             denom=(1+r)**t
             f=np.sum(cashflows/denom)
-            fp=np.sum(-t*cashflows/((1+r)**(t+1)))
+            fp=np.sum(-t*cashflows/(denom*(1+r)))
 
             if abs(fp)<1e-15:
                 return np.nan
