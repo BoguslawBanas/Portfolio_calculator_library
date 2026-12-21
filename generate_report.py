@@ -370,14 +370,8 @@ def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dic
     end=data.index[-1]
     days=(end-start).days
 
-    twr_index=1.0+twr/100.0
-    running_max=twr_index.cummax()
-    drawdown=pd.Series(0.0, index=data.index)
-    held=running_max>0
-    drawdown[held]=(twr_index[held]-running_max[held])/running_max[held]*100.0
-
-    month_end=twr_index.resample('ME').last()
-    monthly_return=(month_end/month_end.shift(1).fillna(1.0)-1.0)*100.0
+    drawdown=drawdown_series(twr)
+    monthly_return=monthly_returns(twr)
 
     capital=float(portfolio.total_capital_invested)
     revenue=float(portfolio.total_revenue)
