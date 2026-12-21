@@ -4,6 +4,7 @@ the integration layer on top of the individual Stock/Bonds/Commodity/Crypto suit
 """
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -32,17 +33,16 @@ def test_twr_column_is_set_at_construction_from_held_market_value(make_source_di
     assert twr.dtype==float
     assert twr.iloc[0]==pytest.approx(0.0)
     expected=twr_percent(
-        data[Portfolio.MONEY_INVESTED_COLUMN],
+        data[Portfolio.CASH_FLOW_COLUMN],
         data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN],
         data[Portfolio.PROFIT_COLUMN],
     )
     assert twr.tolist()==pytest.approx(expected.tolist())
 
 
-def test_twr_column_survives_calculate_irr_and_resample(make_source_dir, make_tickers_json):
+def test_twr_column_survives_resample(make_source_dir, make_tickers_json):
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
     twr_last=portfolio.data[Portfolio.TWR_COLUMN].iloc[-1]
-    portfolio.calculate_irr()
     assert portfolio.portfolio[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
     resampled=portfolio.resample('ME')
     assert resampled[Portfolio.TWR_COLUMN].iloc[-1]==pytest.approx(twr_last)
@@ -447,9 +447,10 @@ def test_force_refresh_ignores_the_cache(make_source_dir, make_tickers_json, cac
     assert len(mock_yfinance.call_log)>calls_after_first
 
 
-def test_calculate_irr_starts_at_zero_and_covers_every_row(make_source_dir, make_tickers_json):
+def test_irr_is_computed_at_construction_starts_at_zero_and_covers_every_row(make_source_dir, make_tickers_json):
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-    portfolio.calculate_irr()
+    # No calculate_irr() call: the constructor runs it, and .portfolio is .data itself.
+    assert portfolio.portfolio is portfolio.data
     irr=portfolio.portfolio[Portfolio.IRR_COLUMN]
     # Day 0's IRR is always exactly 0%: guess**0==1 regardless of whether Newton's method
     # converges on that first (degenerate, all-zero-cashflow) iteration.
@@ -463,15 +464,15 @@ def test_simulate_benchmark_mirrors_the_portfolios_own_cashflow_schedule(make_so
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
     benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
 
-    # Both invested in different tickers, but the benchmark's Money_invested must still land on
-    # exactly the same day-by-day values as the real portfolio's.
-    assert benchmark.data[Benchmark.MONEY_INVESTED_COLUMN].tolist()==pytest.approx(
-        portfolio.data[Portfolio.MONEY_INVESTED_COLUMN].tolist()
-    )
+    # Both invested in different tickers, but the benchmark gets exactly the portfolio's real cash
+    # flows, and its Money_invested is their running total: 1000 in, the sell's 480 proceeds and
+    # the 25 dividend out -> 495 (not the 600 of cost basis the portfolio still holds).
+    assert benchmark.data[Benchmark.CASH_FLOW_COLUMN].tolist()==portfolio.data[Portfolio.CASH_FLOW_COLUMN].tolist()
+    assert benchmark.data[Benchmark.MONEY_INVESTED_COLUMN].tolist()==portfolio.data[Portfolio.CASH_FLOW_COLUMN].cumsum().tolist()
+    assert benchmark.data[Benchmark.MONEY_INVESTED_COLUMN].iloc[-1]==Decimal('495.00')
     # currency_to defaults to the portfolio's own, unasked.
     assert portfolio.currency_to=='usd'
 
-    benchmark.calculate_irr()
     assert Benchmark.IRR_COLUMN in benchmark.portfolio.columns
     assert benchmark.portfolio[Benchmark.IRR_COLUMN].iloc[0]==pytest.approx(0.0)
 
@@ -496,7 +497,6 @@ def test_simulate_benchmark_rejects_unknown_asset_type(make_source_dir, make_tic
 
 def test_calculate_money_earned_between_dates_matches_column_version(make_source_dir, make_tickers_json):
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-    portfolio.calculate_irr()  # populates self.portfolio, which the two methods below read from
     from datetime import datetime as dt
     single_value=portfolio.calculate_money_earned_between_dates(dt(2024, 1, 15), dt(2024, 6, 1))
     days_between=(dt(2024, 6, 1)-dt(2024, 1, 15)).days
@@ -510,11 +510,9 @@ def test_resample_is_case_insensitive(make_source_dir, make_tickers_json):
     # ('me'/'qe'/'ye') resamples identically to its upper-case ('ME'/'QE'/'YE') counterpart.
     for lower, upper in (('me', 'ME'), ('qe', 'QE'), ('ye', 'YE'), ('d', 'D'), ('w', 'W')):
         portfolio_lower=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-        portfolio_lower.calculate_irr()
         resampled_lower=portfolio_lower.resample(lower)
 
         portfolio_upper=build_single_stock_portfolio(make_source_dir, make_tickers_json)
-        portfolio_upper.calculate_irr()
         resampled_upper=portfolio_upper.resample(upper)
 
         assert resampled_lower.index.equals(resampled_upper.index)
@@ -531,14 +529,14 @@ def test_unknown_source_type_raises_instead_of_being_silently_dropped(make_sourc
 
 
 def test_simulate_benchmark_accepts_a_weighted_basket_across_asset_types(make_source_dir, make_tickers_json, mock_yfinance):
-    from Portfolio_calculator_library import Commodity
+    from Portfolio_calculator_library import Benchmark, Commodity
 
     portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
     benchmark=portfolio.simulate_benchmark({'FAKEUSD': 60, 'gold': 40}, asset_type={'gold': 'commodities'})
 
     assert benchmark.tickers=={'FAKEUSD': 60.0, Commodity.TICKERS['gold']: 40.0}
     assert Commodity.TICKERS['gold'] in mock_yfinance.call_log
-    assert benchmark.data[Portfolio.MONEY_INVESTED_COLUMN].tolist()==portfolio.data[Portfolio.MONEY_INVESTED_COLUMN].tolist()
+    assert benchmark.data[Benchmark.CASH_FLOW_COLUMN].tolist()==portfolio.data[Portfolio.CASH_FLOW_COLUMN].tolist()
 
 
 def test_simulate_benchmark_rejects_symbols_that_resolve_to_the_same_ticker(make_source_dir, make_tickers_json):
@@ -732,3 +730,171 @@ def test_from_csv_puts_the_directory_in_a_part_named_after_its_folder(make_sourc
 
     assert portfolio.directories_by_part=={Path(stock_dir).name: [stock_dir]}
     assert portfolio.distribution_by_part=={Path(stock_dir).name: pytest.approx(100.0)}
+
+
+# --- Real cash flows (Cash_flow) and swaps ---
+
+def build_swap_portfolio(make_source_dir, make_tickers_json, units_bought_back: int):
+    """10 units of US0000000001 bought for 1000, sold for 1200 on 2024-06-03, and the same day
+    units_bought_back units of US0000000002 bought at 150."""
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n"
+                   "2024-01-15,US0000000001,10,100.0,0.0\n"
+                   f"2024-06-03,US0000000002,{units_bought_back},150.0,0.0\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n"
+                    "2024-06-03,US0000000001,10,120.0\n",
+    })
+    tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "FAKEUSD2"})
+    return Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
+
+
+def cash_flow_on(portfolio, day: str) -> Decimal:
+    return portfolio.data.loc[day, Portfolio.CASH_FLOW_COLUMN]
+
+
+def test_cash_flow_is_what_was_paid_and_received(make_source_dir, make_tickers_json):
+    portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
+    # Buy: 10 x 100 in. Sell: its proceeds, 4 x 120, out - not the 400 of cost basis it removes.
+    # Dividend: paid out.
+    assert cash_flow_on(portfolio, '2024-01-15')==Decimal('1000.00')
+    assert cash_flow_on(portfolio, '2024-03-01')==Decimal('-480.00')
+    assert cash_flow_on(portfolio, '2024-06-01')==Decimal('-25.00')
+    assert portfolio.data[Portfolio.CASH_FLOW_COLUMN].sum()==Decimal('495.00')
+    # Market value held minus the money still in is Profit, on every day.
+    data=portfolio.data
+    market_value=data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN]
+    assert (market_value-data[Portfolio.CASH_FLOW_COLUMN].cumsum()).tolist()==data[Portfolio.PROFIT_COLUMN].tolist()
+
+
+def test_same_day_swap_nets_out(make_source_dir, make_tickers_json):
+    portfolio=build_swap_portfolio(make_source_dir, make_tickers_json, units_bought_back=8)  # 8 x 150 = 1200
+    assert cash_flow_on(portfolio, '2024-06-03')==Decimal('0.00')
+    # Only the first 1000 was ever the user's money; each ticker did hold its own amount.
+    assert portfolio.total_capital_invested==Decimal('1000.00')
+    assert portfolio.capital_invested_by_ticker=={'FAKEUSD': Decimal('1000.00'), 'FAKEUSD2': Decimal('1200.00')}
+    assert portfolio.distribution_by_ticker_capital_invested['FAKEUSD']==pytest.approx(100.0*1000/2200)
+    assert sum(portfolio.distribution_by_ticker_capital_invested.values())==pytest.approx(100.0)
+    assert portfolio.total_capital_value==portfolio.total_capital_invested+portfolio.total_revenue
+    # The benchmark gets no money on the swap day either.
+    benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
+    assert benchmark.data.loc['2024-06-03', Portfolio.CASH_FLOW_COLUMN]==Decimal('0.00')
+    assert benchmark.data[Portfolio.MONEY_INVESTED_COLUMN].iloc[-1]==Decimal('1000.00')
+
+
+def test_buying_back_for_more_than_was_sold_is_new_money(make_source_dir, make_tickers_json):
+    portfolio=build_swap_portfolio(make_source_dir, make_tickers_json, units_bought_back=10)  # 1500
+    assert cash_flow_on(portfolio, '2024-06-03')==Decimal('300.00')
+    assert portfolio.total_capital_invested==Decimal('1300.00')
+
+
+def test_money_left_over_from_a_swap_counts_as_taken_out(make_source_dir, make_tickers_json):
+    portfolio=build_swap_portfolio(make_source_dir, make_tickers_json, units_bought_back=6)  # 900
+    assert cash_flow_on(portfolio, '2024-06-03')==Decimal('-300.00')
+    assert portfolio.total_capital_invested==Decimal('1000.00')
+
+
+def test_a_swap_between_parts_nets_out_for_the_portfolio_but_not_for_each_part(make_source_dir, make_tickers_json):
+    seller=make_source_dir('broker', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n2024-06-03,US0000000001,10,120.0\n",
+    })
+    buyer=make_source_dir('ike', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-06-03,US0000000002,8,150.0,0.0\n",
+    })
+    tickers_json=make_tickers_json({"US0000000001": "FAKEUSD", "US0000000002": "FAKEUSD2"})
+    portfolio=Portfolio({'broker': {seller: 'stock'}, 'ike': {buyer: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
+
+    assert cash_flow_on(portfolio, '2024-06-03')==Decimal('0.00')
+    assert portfolio.total_capital_invested==Decimal('1000.00')
+    # Each part (and directory) held its own money at its own peak; shares are of their sum.
+    assert portfolio.capital_invested_by_part=={'broker': Decimal('1000.00'), 'ike': Decimal('1200.00')}
+    assert portfolio.distribution_by_part_capital_invested['broker']==pytest.approx(100.0*1000/2200)
+    assert portfolio.distribution_by_directory_capital_invested[buyer]==pytest.approx(100.0*1200/2200)
+    for family in ('part', 'directory', 'ticker'):
+        assert sum(getattr(portfolio, f'distribution_by_{family}_capital_invested').values())==pytest.approx(100.0)
+        assert sum(getattr(portfolio, f'distribution_by_{family}_capital_value').values())==pytest.approx(100.0)
+
+
+def test_a_swap_inside_one_directory_is_not_counted_twice_by_the_source(make_source_dir, make_tickers_json):
+    portfolio=build_swap_portfolio(make_source_dir, make_tickers_json, units_bought_back=8)
+    (source,)=portfolio.sources_by_directory.values()
+    assert source.total_capital_invested==Decimal('1000.00')
+    assert source.capital_invested_by_ticker=={'FAKEUSD': Decimal('1000.00'), 'FAKEUSD2': Decimal('1200.00')}
+
+
+def test_cash_flow_of_a_dividend_is_net_of_its_tax(make_source_dir, make_tickers_json):
+    stock_dir=make_source_dir('stocks', {
+        'buy.csv': "date,isin,amount_of_units,price_of_unit,fee\n2024-01-15,US0000000001,10,100.0,0.0\n",
+        'dividend.csv': "date,isin,dividend\n2024-06-03,US0000000001,25.0\n",
+        'dividend_tax.csv': "date,isin,dividend_tax\n2024-06-03,US0000000001,3.75\n",
+        'sell.csv': "date,isin,amount_of_units,price_of_unit\n2024-07-01,US0000000001,5,110.0\n",
+        'sell_tax.csv': "date,isin,sell_tax\n2024-07-10,US0000000001,9.5\n",
+    })
+    tickers_json=make_tickers_json({"US0000000001": "FAKEUSD"})
+    portfolio=Portfolio({'main': {stock_dir: 'stock'}}, tickers_json=tickers_json, currency_to='usd')
+    assert cash_flow_on(portfolio, '2024-06-03')==Decimal('-21.25')
+    assert cash_flow_on(portfolio, '2024-07-01')==Decimal('-550.00')
+    # A tax paid later gives back part of what came out.
+    assert cash_flow_on(portfolio, '2024-07-10')==Decimal('9.50')
+
+
+def test_cash_flow_of_crypto_uses_the_recorded_prices(make_source_dir):
+    crypto_dir=make_source_dir('crypto', {
+        'buy.csv': "date,symbol,amount_of_units,price_of_unit,fee\n2024-01-15,bitcoin,0.5,40000.0,0.01\n",
+        'sell.csv': "date,symbol,amount_of_units,price_of_unit\n2024-03-01,bitcoin,0.2,45000.0\n",
+    })
+    portfolio=Portfolio({'main': {crypto_dir: 'crypto'}}, currency_to='usd')
+    assert cash_flow_on(portfolio, '2024-01-15')==Decimal('20200.00')  # 0.5 x 40000, plus the 1% fee
+    assert cash_flow_on(portfolio, '2024-03-01')==Decimal('-9000.00')
+
+
+def test_cash_flow_of_a_bank_account_is_its_deposits_and_withdrawals(make_source_dir):
+    deposited=date.today()-timedelta(days=60)
+    withdrawn=date.today()-timedelta(days=30)
+    account_dir=make_source_dir('bank_account', {
+        'deposit.csv': "date,account,amount,rate_type,rate,capitalization_months,tax\n"
+                       f"{deposited.isoformat()},savings,1000.0,fixed,6.0,1,0.0\n",
+        'withdrawal.csv': f"date,account,amount\n{withdrawn.isoformat()},savings,300.0\n",
+    })
+    portfolio=Portfolio({'main': {account_dir: 'bank_account'}})
+    assert cash_flow_on(portfolio, deposited.isoformat())==Decimal('1000.00')
+    assert cash_flow_on(portfolio, withdrawn.isoformat())==Decimal('-300.00')
+    # Capitalized interest stays in the account - it is not a cash flow.
+    assert portfolio.data[Portfolio.CASH_FLOW_COLUMN].sum()==Decimal('700.00')
+
+
+def test_cash_flow_of_a_matured_bond_pays_back_principal_and_interest(make_source_dir):
+    bought=date.today()-timedelta(days=200)
+    bonds_dir=make_source_dir('bonds', {
+        'buy.csv': "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+                   f"{bought.isoformat()},OTS0327,10,0.0,3.0,False\n",
+        'interest_rate.csv': "date,rate\n01-2020,5.0\n",
+        'inflation_rate.csv': "date,inflation\n01-2020,4.0\n",
+    })
+    portfolio=Portfolio({'main': {bonds_dir: 'bonds'}}, currency_to='PLN')
+    cash_flow=portfolio.data[Portfolio.CASH_FLOW_COLUMN]
+    assert cash_flow.loc[bought.isoformat()]==Decimal('1000.00')
+    profit=portfolio.data[Portfolio.PROFIT_COLUMN].iloc[-1]
+    assert profit>0
+    # Matured 3 months later: everything came back, interest included.
+    assert cash_flow[cash_flow<0].tolist()==[-(Decimal('1000.00')+profit)]
+    assert cash_flow.sum()==-profit
+
+
+def test_irr_discounts_the_real_cash_flows_against_the_market_value_held(make_source_dir, make_tickers_json):
+    portfolio=build_swap_portfolio(make_source_dir, make_tickers_json, units_bought_back=10)
+    data=portfolio.data
+    last=len(data)-1
+    rate=(1.0+data[Portfolio.IRR_COLUMN].iloc[-1]/100.0)**(1.0/last)-1.0
+    flows=(-data[Portfolio.CASH_FLOW_COLUMN].astype(float)).tolist()
+    flows.append(float(data[Portfolio.MONEY_INVESTED_COLUMN].iloc[-1]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].iloc[-1]))
+    npv=sum(flow/(1.0+rate)**day for day, flow in enumerate(flows))
+    # Irr is rounded to 2 decimals, so the NPV at it is only close to 0.
+    assert abs(npv)<1.0
+
+
+def test_resample_sums_cash_flow_per_bucket(make_source_dir, make_tickers_json):
+    portfolio=build_single_stock_portfolio(make_source_dir, make_tickers_json)
+    resampled=portfolio.resample('ME')
+    assert resampled.loc['2024-03-31', Portfolio.CASH_FLOW_COLUMN]==Decimal('-480.00')
+    assert resampled[Portfolio.CASH_FLOW_COLUMN].sum()==portfolio.data[Portfolio.CASH_FLOW_COLUMN].sum()

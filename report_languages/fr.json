@@ -85,7 +85,7 @@
     "per_year": "{twr_annual} par an",
     "since_inception_by_contribution_timing": "depuis l'origine, selon la date des apports",
     "per_year_irr_annual": "{irr_annual} par an",
-    "cost_basis": "prix de revient : {currently_invested}",
+    "net_contributions": "apports nets : {contributions}",
     "of_capital": "{revenue_on_capital} du capital",
     "time_weighted_return_twr": "Rendement pondéré par le temps (TWR)",
     "money_weighted_return_irr": "Rendement pondéré par les flux (TRI)",
@@ -94,9 +94,8 @@
     "closed_and_redeemed_positions": "positions clôturées et remboursées",
     "received_in_total_after_tax": "reçus au total (après impôt)",
     "now": "{max_drawdown_date:%Y-%m-%d} ; actuellement {current_drawdown}",
-    "portfolio_value_vs_cost_basis": "Valeur du portefeuille et prix de revient",
+    "portfolio_value_vs_net_contributions": "Valeur du portefeuille et apports nets",
     "current_value_cost_unrealized_profit": "Valeur actuelle (prix de revient + plus-value latente)",
-    "cost_basis_of_held_assets": "Prix de revient des actifs détenus",
     "cumulative_total_profit_realized_unrealized": "Gain total cumulé (réalisé + latent + dividendes)",
     "same_contributions": "{benchmark_name} (mêmes apports)"
   },
@@ -194,6 +193,7 @@
     "purchased": "achetée le {bought:%Y-%m-%d}",
     "at_the_closing_price": "au cours de clôture",
     "fee": "frais {fee}",
+    "interest_period": "intérêts, période {period}/{periods}",
     "transaction_history": "Historique des transactions",
     "operations": "Opérations : {transactions_count}",
     "date": "Date",
@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Mois",
     "month_by_month": "Mois par mois",
-    "newest_first_net_contributions_change": "Du plus récent au plus ancien. Apports nets = variation du prix de revient des actifs détenus au cours du mois."
+    "newest_first_net_contributions_change": "Du plus récent au plus ancien. Apports nets = argent versé moins argent retiré (ventes, dividendes) au cours du mois."
   },
   "risk": {
     "risk_analysis": "Analyse des risques",
@@ -312,13 +312,13 @@
     "directories": "{directories_count} répertoires",
     "from": "depuis le {start:%Y-%m-%d}",
     "report_currency": "devise du rapport : {currency}",
-    "cost": "coût : {invested}",
+    "net_contributions": "apports nets : {contributions}",
     "of_capital": "{return_on_capital} du capital",
     "by_contribution_timing": "selon la date des apports",
     "received_in_total": "reçus au total",
     "closed_redeemed": "clôturées/remboursées",
     "now": "actuellement {current_drawdown}",
-    "value_vs_cost_basis": "Valeur et prix de revient ({currency})",
+    "value_vs_net_contributions": "Valeur et apports nets ({currency})",
     "value": "Valeur",
     "cumulative_twr": "TWR cumulé (%)",
     "monthly_profit": "Gain mensuel ({currency})",
@@ -330,7 +330,7 @@
   "prices": {
     "prices_and_trades": "Cours et transactions",
     "closing_price_in_the_quote": "Cours de clôture dans la devise de cotation. ▲ achat, ▼ vente (au prix de la transaction). Ligne pointillée : coût moyen.",
-    "position_closed": "position clôturée",
+    "closed_positions_not_shown": "Positions clôturées non affichées : {closed_count}. Leurs opérations figurent dans l'historique des transactions.",
     "units_avg_cost": "{units} titres · coût moyen {average}",
     "could_not_fetch_prices": "Impossible de récupérer les cours",
     "last": " · dernier {last} ({last_2})"
@@ -355,7 +355,7 @@
     "goal": "objectif : {goal}",
     "of_the_goal": "{progress} de l'objectif",
     "to_go": "il reste {remaining}",
-    "cost_basis": "prix de revient : {iloc}",
+    "net_contributions": "apports nets : {contributions}",
     "to_go_2": "Reste à faire",
     "of_the_way_ahead": "{progress} du chemin parcouru",
     "average_deposit_month": "Dépôt moyen / mois",
@@ -376,7 +376,7 @@
     "estimated_date": "Date estimée",
     "the_projection_assumes_a_constant": "• La projection suppose un dépôt mensuel constant (moyenne nette de la dernière année) et un rendement annuel constant – c'est une illustration, pas une promesse.",
     "the_rate_in_the_projection": "• Le taux {currency}/{goal_currency} de la projection est fixe (celui d'aujourd'hui) ; l'historique utilise le taux de chaque jour.",
-    "net_deposit_change_in_the": "• Dépôt net = variation du prix de revient des actifs détenus, comme dans la simulation de l'indice de référence."
+    "net_deposit_change_in_the": "• Dépôt net = argent versé moins argent retiré (ventes, dividendes), comme dans la simulation de l'indice de référence."
   },
   "methodology": {
     "methodology_and_glossary": "Méthodologie et glossaire",

@@ -14,10 +14,10 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 from .cache_library import DiskCache
-from .calculator_mixins import ReprMixin, MergeMixin, TickerSplitMixin, CapitalInvestedMixin, to_money, money_array
+from .calculator_mixins import ReprMixin, TickerSplitMixin, CapitalInvestedMixin, to_money, money_array, merge_dataframes
 
 
-class BankAccount(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
+class BankAccount(TickerSplitMixin, CapitalInvestedMixin, ReprMixin):
     # --- Output: self.data columns. All five: shared contract (see Stock). No
     # Dividend/Realized_profit - interest accrues straight into Profit, no separate stream. ---
     MONEY_INVESTED_COLUMN='Money_invested'
@@ -119,7 +119,7 @@ class BankAccount(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin)
 
         self._set_capital_invested(computed_by_account)
 
-        self.data=self.merge(dataframes_2)
+        self.data=merge_dataframes(dataframes_2)
 
     @classmethod
     def _load_sources(cls, directory: str) -> pd.DataFrame:

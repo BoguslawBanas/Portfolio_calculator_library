@@ -1,8 +1,8 @@
 """
 Benchmark calculator: simulates buying one stock/ETF ticker - or a weighted basket of several -
 with the same day-by-day cash contributions a Portfolio actually made ("what if this money had
-gone into SPY instead", or "60% SPY / 40% gold"), so its IRR is directly comparable to
-Portfolio.calculate_irr(). Dividends are reinvested into the ticker that paid them.
+gone into SPY instead", or "60% SPY / 40% gold"), so its IRR is directly comparable to the
+Portfolio's own. Dividends are reinvested into the ticker that paid them.
 
 Not meant to be constructed directly - see Portfolio.simulate_benchmark.
 """
@@ -17,23 +17,24 @@ from .calculator_mixins import ReprMixin, IrrMixin, to_money, money_array, twr_p
 
 
 class Benchmark(IrrMixin, ReprMixin):
-    # Same contract as Portfolio.data/.portfolio - see calculator_mixins.IrrMixin.
+    # Same contract as Portfolio.data/.portfolio - see calculator_mixins.IrrMixin. Money_invested
+    # here is the net money put in so far (contributions' cumsum - it goes down by what a
+    # withdrawal takes out and can go negative), Cash_flow the day's contribution itself.
     MONEY_INVESTED_COLUMN='Money_invested'
     PROFIT_COLUMN='Profit'
+    CASH_FLOW_COLUMN='Cash_flow'
     IRR_COLUMN='Irr'
     TWR_COLUMN='Twr'
-    PREV_MONEY_INVESTED_COLUMN='Prev_money_inv'
-    TOTAL_MONEY_COLUMN='Total_money'
-    CASHFLOW_COLUMN='Cashflow'
 
     # Tolerance (in percentage points) on the weights summing to 100, so e.g. 33.33/33.33/33.34
     # or a rounded 1/3 split isn't rejected over float noise.
     WEIGHT_SUM_TOLERANCE=0.01
 
     def __init__(self, contributions: pd.Series, tickers, currency='USD', currency_to: str='USD', cache_dir: str=None, force_refresh: bool=False, currency_cache: dict=None):
-        """contributions: daily net investor cash - positive on a buy day, negative on a
-        withdrawal, 0 elsewhere - indexed by a gapless daily DatetimeIndex (Portfolio.data's own
-        shape). Money_invested's cumsum exactly reproduces this series.
+        """contributions: daily net investor cash - positive when money is put in, negative when it
+        is taken out (Portfolio's Cash_flow), 0 elsewhere - indexed by a gapless daily
+        DatetimeIndex (Portfolio.data's own shape). Stored as the Cash_flow column;
+        Money_invested is its cumsum.
         tickers: yfinance symbol to buy with that schedule instead (e.g. 'SPY'), or a dict
         {symbol: percent} splitting every buy across several (e.g. {'SPY': 60, 'GLD': 40}) - the
         percents must be positive and sum to 100. A withdrawal sells the same per-symbol split, by
@@ -101,21 +102,29 @@ class Benchmark(IrrMixin, ReprMixin):
         self.data=pd.DataFrame({
             self.MONEY_INVESTED_COLUMN: money_array(money_invested_cumulative),
             self.PROFIT_COLUMN: money_array(profit),
+            self.CASH_FLOW_COLUMN: money_array(contribution_values),
         }, index=contributions.index)
         # Everything is still held here - dividends are reinvested and nothing is ever sold for a
         # realized gain - so market value is Money_invested + Profit. Every contribution buys at
         # that day's close, so it's exposed from the next day on (inflows_at_start_of_day=False),
         # which makes the TWR exactly the basket's own total return.
         self.data[self.TWR_COLUMN]=twr_percent(
-            self.data[self.MONEY_INVESTED_COLUMN],
-            self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_COLUMN],
+            self.data[self.CASH_FLOW_COLUMN],
+            self._market_value(),
             self.data[self.PROFIT_COLUMN],
             inflows_at_start_of_day=False,
         )
+        # Same as Portfolio: the IRR is computed up front, so self.portfolio always exists.
+        self.calculate_irr()
 
         self.total_money_invested=to_money(contributions.clip(lower=0.0).sum())
         self.total_current_value=to_money(total_value[-1]) if n else Decimal('0')
         self.total_revenue=to_money(profit[-1]) if n else Decimal('0')
+
+    def _market_value(self) -> pd.Series:
+        """What the basket is worth each day (IrrMixin's terminal value): everything bought is
+        still held - dividends are reinvested - so Money_invested + Profit."""
+        return self.data[self.MONEY_INVESTED_COLUMN]+self.data[self.PROFIT_COLUMN]
 
     @classmethod
     def _normalize_weights(cls, tickers) -> dict:

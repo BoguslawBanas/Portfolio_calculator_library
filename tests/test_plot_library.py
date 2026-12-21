@@ -20,7 +20,7 @@ import plotly.graph_objects as go
 
 from Portfolio_calculator_library import Portfolio, Plot, Benchmark
 from Portfolio_calculator_library.plot_library import COLOR_GOOD, COLOR_CRITICAL
-from Portfolio_calculator_library.calculator_mixins import twr_percent
+from Portfolio_calculator_library.calculator_mixins import twr_percent, net_contributions
 
 
 def build_portfolio(make_source_dir, make_tickers_json, currency_to='usd'):
@@ -67,24 +67,27 @@ def test_render_shows_by_default_and_saves_when_a_path_is_given():
 
 
 def test_money_plot_line_kind_matches_underlying_data(portfolio, captured_figures):
-    portfolio.calculate_irr()  # populates portfolio.portfolio, which money_plot reads from
     plot=Plot(portfolio)
     plot.money_plot()
     fig, path=captured_figures[-1]
 
     assert path is None
     assert len(fig.data)==2
-    assert fig.data[0].name=='Money_invested'
-    assert fig.data[1].name=='Revenue'
+    assert fig.data[0].name=='Net contributions'
+    assert fig.data[1].name=='Market value'
     data=portfolio.portfolio
-    expected_invested=data[Portfolio.MONEY_INVESTED_COLUMN].astype(float).tolist()
-    expected_revenue=(data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)+data[Portfolio.PROFIT_COLUMN].astype(float)).tolist()
-    assert list(fig.data[0].y)==pytest.approx(expected_invested)
-    assert list(fig.data[1].y)==pytest.approx(expected_revenue)
+    # The fixture's real cash flows: 1000 in on 2024-01-15, the sell's 480 proceeds out on
+    # 2024-03-01, the 25 dividend out on 2024-06-01.
+    expected_contributions=data[Portfolio.CASH_FLOW_COLUMN].astype(float).cumsum()
+    assert list(fig.data[0].y)==pytest.approx(expected_contributions.tolist())
+    assert fig.data[0].y[-1]==pytest.approx(1000.0-480.0-25.0)
+    expected_value=(data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)).tolist()
+    assert list(fig.data[1].y)==pytest.approx(expected_value)
+    # Market value minus net contributions is Profit.
+    assert [value-contributed for value, contributed in zip(fig.data[1].y, fig.data[0].y)]==pytest.approx(data[Portfolio.PROFIT_COLUMN].astype(float).tolist())
 
 
 def test_money_plot_stacked_kind_uses_profit_not_revenue(portfolio, captured_figures):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     plot.money_plot(kind=Plot.MONEY_PLOT_KIND_STACKED_PLOT)
     fig, _=captured_figures[-1]
@@ -95,65 +98,32 @@ def test_money_plot_stacked_kind_uses_profit_not_revenue(portfolio, captured_fig
 
 
 def test_money_plot_rejects_unknown_kind(portfolio):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     with pytest.raises(ValueError, match="Unknown money_plot kind"):
         plot.money_plot(kind='nonsense')
 
 
-def test_money_plot_with_benchmark_adds_revenue_overlay_line(portfolio, captured_figures):
-    portfolio.calculate_irr()  # populates portfolio.portfolio, which money_plot reads from
+def test_money_plot_with_benchmark_adds_market_value_overlay_line(portfolio, captured_figures):
     plot=Plot(portfolio)
     benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
     plot.money_plot(benchmark=benchmark, benchmark_name='FAKEUSD')
     fig, _=captured_figures[-1]
 
     assert len(fig.data)==3
-    assert fig.data[2].name=='FAKEUSD revenue'
+    assert fig.data[2].name=='FAKEUSD market value'
     data=portfolio.portfolio
     expected=(benchmark.data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)+benchmark.data[Portfolio.PROFIT_COLUMN].astype(float)).reindex(data.index).ffill()
     assert list(fig.data[2].y)==pytest.approx(expected.tolist())
 
 
 def test_money_plot_without_benchmark_has_no_extra_trace(portfolio, captured_figures):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     plot.money_plot()
     fig, _=captured_figures[-1]
     assert len(fig.data)==2
 
 
-def test_performance_plot_reruns_calculate_irr_when_irr_column_is_missing(portfolio, captured_figures):
-    # Exercises the "IRR_COLUMN not in columns -> recompute" guard directly. In practice
-    # self.portfolio only ever comes into existence via calculate_irr() itself (resample()/
-    # calculate_money_earned_between_dates_column() both require it to already exist), so it
-    # always already carries IRR_COLUMN - dropping it here is a synthetic setup, not a sequence
-    # reachable through the public API, purely to test this guard's own recompute branch.
-    portfolio.calculate_irr()
-    del portfolio.portfolio[Portfolio.IRR_COLUMN]
-    assert Portfolio.IRR_COLUMN not in portfolio.portfolio.columns
-    plot=Plot(portfolio)
-    plot.performance_plot()
-    assert Portfolio.IRR_COLUMN in portfolio.portfolio.columns
-    fig, _=captured_figures[-1]
-    assert list(fig.data[0].y)==pytest.approx(portfolio.portfolio[Portfolio.IRR_COLUMN].tolist())
-
-
-def test_performance_plot_on_a_never_computed_portfolio_raises_attributeerror(portfolio):
-    # Known gap, not something this suite is fixing: performance_plot's own guard reads
-    # self.portfolio.portfolio.columns before checking whether IRR_COLUMN is missing, so a
-    # Portfolio that's never had calculate_irr()/resample()/calculate_money_earned_between_dates_
-    # column() called at all (no .portfolio attribute yet) raises AttributeError instead of
-    # transparently computing IRR the way the "auto-populate" comment implies. Same pattern in
-    # benchmark_comparison_plot/period_return_bar_plot below.
-    assert not hasattr(portfolio, 'portfolio')
-    plot=Plot(portfolio)
-    with pytest.raises(AttributeError):
-        plot.performance_plot()
-
-
 def test_performance_plot_candlestick_aggregates_by_resample_rule(portfolio, captured_figures):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     plot.performance_plot(kind=Plot.PERFORMANCE_PLOT_KIND_CANDLESTICK, resample_rule='W')
     fig, _=captured_figures[-1]
@@ -161,14 +131,12 @@ def test_performance_plot_candlestick_aggregates_by_resample_rule(portfolio, cap
 
 
 def test_performance_plot_rejects_unknown_kind(portfolio):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     with pytest.raises(ValueError, match="Unknown performance_plot kind"):
         plot.performance_plot(kind='nonsense')
 
 
 def test_performance_plot_with_benchmark_overlays_both_irr_series(portfolio, captured_figures):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
     plot.performance_plot(benchmark=benchmark, benchmark_name='FAKEUSD')
@@ -177,11 +145,9 @@ def test_performance_plot_with_benchmark_overlays_both_irr_series(portfolio, cap
     assert len(fig.data)==2
     assert fig.data[0].name=='Portfolio'
     assert fig.data[1].name=='FAKEUSD'
-    assert hasattr(benchmark, 'portfolio')  # calculate_irr() was called on it too, automatically
 
 
 def test_performance_plot_rejects_benchmark_with_candlestick_kind(portfolio):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
     with pytest.raises(ValueError, match="benchmark overlay isn't supported for kind"):
@@ -189,7 +155,6 @@ def test_performance_plot_rejects_benchmark_with_candlestick_kind(portfolio):
 
 
 def test_benchmark_comparison_plot_overlays_both_irr_series(portfolio, captured_figures):
-    portfolio.calculate_irr()
     plot=Plot(portfolio)
     benchmark=portfolio.simulate_benchmark('FAKEUSD', currency='usd')
     plot.benchmark_comparison_plot(benchmark, benchmark_name='FAKEUSD')
@@ -198,17 +163,13 @@ def test_benchmark_comparison_plot_overlays_both_irr_series(portfolio, captured_
     assert len(fig.data)==2
     assert fig.data[0].name=='Portfolio'
     assert fig.data[1].name=='FAKEUSD'
-    assert hasattr(benchmark, 'portfolio')  # calculate_irr() was called on it too, automatically
 
 
-def test_performance_plot_twr_needs_no_calculate_irr(portfolio, captured_figures):
-    # Twr lives on portfolio.data from construction - unlike 'irr', no .portfolio is needed.
-    assert not hasattr(portfolio, 'portfolio')
+def test_performance_plot_twr_reads_the_twr_column(portfolio, captured_figures):
     plot=Plot(portfolio)
     plot.performance_plot(metric=Plot.PERFORMANCE_PLOT_METRIC_TWR)
     fig, _=captured_figures[-1]
 
-    assert not hasattr(portfolio, 'portfolio')
     assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TWR_COLUMN].tolist())
     assert fig.layout.yaxis.title.text=="TWR (%)"
 
@@ -233,7 +194,6 @@ def test_performance_plot_twr_with_benchmark_overlays_both_twr_series(portfolio,
     assert fig.data[1].name=='FAKEUSD'
     assert list(fig.data[0].y)==pytest.approx(portfolio.data[Portfolio.TWR_COLUMN].resample('W').ffill().tolist())
     assert list(fig.data[1].y)==pytest.approx(benchmark.data[Benchmark.TWR_COLUMN].resample('W').ffill().tolist())
-    assert not hasattr(benchmark, 'portfolio')  # no calculate_irr() needed on either side
 
 
 def test_benchmark_comparison_plot_twr_overlays_both_twr_series(portfolio, captured_figures):
@@ -320,8 +280,10 @@ def stub_portfolio(money_invested: list, profit_without_dividends: list, profit:
         Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN: money(profit_without_dividends),
         Portfolio.PROFIT_COLUMN: money(profit),
     }, index=index)
+    net=net_contributions(data[Portfolio.MONEY_INVESTED_COLUMN], data[Portfolio.PROFIT_COLUMN], data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN])
+    data[Portfolio.CASH_FLOW_COLUMN]=net.diff().fillna(net.iloc[0])
     data[Portfolio.TWR_COLUMN]=twr_percent(
-        data[Portfolio.MONEY_INVESTED_COLUMN],
+        data[Portfolio.CASH_FLOW_COLUMN],
         data[Portfolio.MONEY_INVESTED_COLUMN]+data[Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN],
         data[Portfolio.PROFIT_COLUMN],
     )
@@ -454,17 +416,20 @@ def test_drawdown_plot_value_method_matches_running_peak_to_trough_decline(portf
     assert all(value<=1e-9 for value in fig.data[0].y)  # never above its own running peak
 
 
-def test_cashflow_plot_matches_periodic_money_invested_diff(portfolio, captured_figures):
+def test_cashflow_plot_shows_the_real_cash_flows(portfolio, captured_figures):
     plot=Plot(portfolio)
     plot.cashflow_plot(resample_rule='D')
     fig, path=captured_figures[-1]
 
     assert path is None
     data=portfolio.data
-    money_invested=data[Portfolio.MONEY_INVESTED_COLUMN].astype(float)
-    expected=money_invested.diff().fillna(0.0)
     assert list(fig.data[0].x)==list(data.index)
-    assert list(fig.data[0].y)==pytest.approx(expected.tolist())
+    assert list(fig.data[0].y)==pytest.approx(data[Portfolio.CASH_FLOW_COLUMN].astype(float).tolist())
+    by_day=dict(zip(fig.data[0].x, fig.data[0].y))
+    # The sell takes out its proceeds (4 x 120), not the 400 of cost basis it removes.
+    assert by_day[pd.Timestamp('2024-01-15')]==pytest.approx(1000.0)
+    assert by_day[pd.Timestamp('2024-03-01')]==pytest.approx(-480.0)
+    assert by_day[pd.Timestamp('2024-06-01')]==pytest.approx(-25.0)
 
 
 def test_cashflow_plot_colors_bars_by_sign(portfolio, captured_figures):
@@ -527,7 +492,6 @@ def test_dividend_income_plot_defaults_dividends_to_zero_when_source_has_none(ma
 
 
 def test_period_return_bar_plot_colors_bars_by_sign(portfolio, captured_figures):
-    portfolio.calculate_irr()  # gives period_return_bar_plot's own guard a self.portfolio.portfolio to work with
     plot=Plot(portfolio)
     plot.period_return_bar_plot(days_between=30)
     fig, _=captured_figures[-1]

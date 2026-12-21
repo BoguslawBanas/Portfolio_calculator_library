@@ -16,13 +16,13 @@ from .currency_calculator_library import get_cached_currency
 from .cache_library import DiskCache
 from .price_source_library import PriceSource
 from .concurrency_library import Concurrency
-from .calculator_mixins import ReprMixin, MergeMixin, TickerSplitMixin, CapitalInvestedMixin, to_money, money_array
+from .calculator_mixins import ReprMixin, TickerSplitMixin, CapitalInvestedMixin, to_money, money_array, merge_dataframes
 
 
-class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
+class Stock(TickerSplitMixin, CapitalInvestedMixin, ReprMixin):
     # --- Output: self.data / working DataFrame columns. MONEY_INVESTED_COLUMN, PROFIT_COLUMN and
     # the three PROFIT_WITHOUT_*/PROFIT_EXCLUDING_* columns form the shared DataFrame contract
-    # every asset-type calculator normalizes to, so Portfolio.merge can sum them (see README's
+    # every asset-type calculator normalizes to, so Portfolio can sum them (see README's
     # Portfolio section). ---
     MONEY_INVESTED_COLUMN='Money_invested'
     # Despite the name, *unrealized* only - market value of units held minus cost basis, so it
@@ -244,7 +244,7 @@ class Stock(TickerSplitMixin, MergeMixin, CapitalInvestedMixin, ReprMixin):
 
         self._set_capital_invested(computed_by_ticker)
 
-        self.data=self.merge(dataframes_2)
+        self.data=merge_dataframes(dataframes_2)
 
     def transactions(self, ticker: str) -> pd.DataFrame:
         """The buy/sell rows recorded for one ticker, as written in the CSVs (native currency,

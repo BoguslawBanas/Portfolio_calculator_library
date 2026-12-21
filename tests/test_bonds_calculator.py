@@ -16,6 +16,7 @@ import glob
 import os
 import pickle
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -68,14 +69,39 @@ def _expected_profit(start, today, code, initial_coupon, additional_coupon, exte
     return round(gross*(1-effective_tax_rate/100.0), 2)
 
 
-def _apply_early_redemption_fee(profit: float, code: str, amount: float) -> float:
+def _apply_early_redemption_fee(profit: float, code: str, amount: float, floored: bool=True) -> float:
     """A genuinely-cancelled tranche's frozen Profit isn't the plain gross accrual _expected_profit
     computes - real early redemption subtracts BOND_TYPES' early_redemption_fee (per bond,
     floored at 0). Mirrors _bond_dataframe's own formula, so these tests check the MECHANISM
     (applied once, per tranche, floored, OTS's inf forfeits everything) rather than re-deriving
-    the fee figures themselves, which come from BOND_TYPES directly either way."""
+    the fee figures themselves, which come from BOND_TYPES directly either way. floored=False:
+    a type that pays its interest out (ROR/DOR/COI), cancelled after its first period - the fee
+    may take Profit below the interest already paid."""
     fee=PolishRetailBonds.BOND_TYPES[code]['early_redemption_fee']*amount
-    return round(max(0.0, profit-fee), 2)
+    return round(max(0.0, profit-fee) if floored else profit-fee, 2)
+
+
+def _last_payout_day(start, day, code, include_day=True):
+    """The last day of the latest period of a type that pays its interest out (ROR/DOR/COI) that
+    ended on or before `day` (strictly before it with include_day=False - a cancellation's own
+    day is no payout), or None when no period has ended yet."""
+    config=PolishRetailBonds.BOND_TYPES[code]
+    start_ts, day_ts=pd.Timestamp(start), pd.Timestamp(day)
+    last=None
+    for period in range(config['num_periods']):
+        period_last=start_ts+pd.DateOffset(months=config['period_months']*(period+1))-pd.DateOffset(days=1)
+        if period_last>day_ts or (not include_day and period_last==day_ts):
+            break
+        last=period_last
+    return last
+
+
+def _expected_dividend(start, day, code, initial_coupon, additional_coupon, external_rate=0.0, amount=1.0, include_day=True):
+    """Interest paid out (net of tax, cumulative) by `day`: the accrual up to the last payout day."""
+    payout=_last_payout_day(start, day, code, include_day)
+    if payout is None:
+        return 0.0
+    return _expected_profit(start, payout, code, initial_coupon, additional_coupon, external_rate, amount)
 
 
 def test_bond_type_registry_matches_documented_taxonomy():
@@ -274,10 +300,12 @@ def test_multiple_partial_cancellations_stack_into_separate_tranches(make_source
     # 10-3-2=5 units still held -> half the original cost basis.
     assert float(data[PolishRetailBonds.MONEY_INVESTED_COLUMN].iloc[-1])==pytest.approx(PolishRetailBonds.NOMINAL_VALUE*5)
 
+    # Both cancellations come after ROR's first month, so the fee isn't floored (see
+    # test_fee_after_the_first_period_can_reduce_principal).
     first_tranche=_apply_early_redemption_fee(
-        _expected_profit(start, first_cancel, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=3.0), 'ROR', amount=3.0)
+        _expected_profit(start, first_cancel, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=3.0), 'ROR', amount=3.0, floored=False)
     second_tranche=_apply_early_redemption_fee(
-        _expected_profit(start, second_cancel, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=2.0), 'ROR', amount=2.0)
+        _expected_profit(start, second_cancel, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=2.0), 'ROR', amount=2.0, floored=False)
     remaining_tranche=_expected_profit(start, date.today(), 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=5.0)
     expected=first_tranche+second_tranche+remaining_tranche
     assert float(data[PolishRetailBonds.PROFIT_COLUMN].iloc[-1])==pytest.approx(expected)
@@ -943,7 +971,9 @@ def test_bond_types_json_overrides_early_redemption_fee(make_source_dir, make_ti
     bonds=PolishRetailBonds(bonds_dir, bond_types_json=bond_types_json)
 
     gross_at_cancellation=_expected_profit(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
-    expected=round(max(0.0, gross_at_cancellation-2.00), 2)  # overridden 2.00, not the built-in 0.50
+    # Overridden 2.00, not the built-in 0.50 - after ROR's first month, so not floored: the
+    # fee is larger than the interest of the running month and takes Profit below 0.
+    expected=round(gross_at_cancellation-2.00, 2)
     assert float(bonds.data[PolishRetailBonds.PROFIT_COLUMN].iloc[-1])==pytest.approx(expected)
 
 
@@ -1074,10 +1104,10 @@ def test_count_tickers_reads_row_count_without_computing(make_source_dir):
 
 
 def test_realized_profit_column_is_zero_while_still_held(make_source_dir):
-    """REALIZED_PROFIT_COLUMN mirrors a bond's real cash flow: nothing is paid out before
-    redemption, so it must stay at 0 for the whole time a holding is still open - even though
-    real (gross) interest has already accrued into PROFIT_WITHOUT_DIVIDEND_COLUMN/PROFIT_COLUMN
-    by then."""
+    """REALIZED_PROFIT_COLUMN is what redemption pays, so it must stay at 0 for the whole time a
+    holding is still open - even though interest has already accrued into PROFIT_COLUMN by then
+    (ROR's paid months go to DIVIDEND_COLUMN, the running month stays in
+    PROFIT_WITHOUT_DIVIDEND_COLUMN)."""
     start=date.today()-timedelta(days=100)  # well within ROR's 12-month term - still held
     bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
         "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
@@ -1109,9 +1139,10 @@ def test_realized_profit_column_captures_full_accrual_at_natural_maturity(make_s
 
 def test_realized_profit_column_absorbs_the_swap_discount_at_maturity_too(make_source_dir):
     """A swapped holding's cost-basis discount lives in PROFIT_WITHOUT_DIVIDEND_COLUMN while
-    held (see test_swap_discount_...), same as accrued interest - so once that column drops to
-    0 at maturity, REALIZED_PROFIT_COLUMN must pick up BOTH, not just the interest, or Profit
-    would silently drop by the swap discount the moment the bond matures."""
+    held (see test_swap_discount_...) - so once that column drops to 0 at maturity,
+    REALIZED_PROFIT_COLUMN must pick it up, or Profit would silently drop by the swap discount
+    the moment the bond matures. ROR's interest was paid out month by month, so it is in
+    DIVIDEND_COLUMN, not REALIZED_PROFIT_COLUMN."""
     start=date.today()-timedelta(days=400)  # ROR's 12-month term has long since ended
     bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
         "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
@@ -1126,7 +1157,9 @@ def test_realized_profit_column_absorbs_the_swap_discount_at_maturity_too(make_s
     maturity_date=pd.Timestamp(start)+pd.DateOffset(months=12)-pd.DateOffset(days=1)
     at_maturity=data.loc[maturity_date, PolishRetailBonds.PROFIT_COLUMN]
     assert last_row[PolishRetailBonds.PROFIT_COLUMN]==pytest.approx(at_maturity)
-    assert last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN]==pytest.approx(at_maturity)
+    discount=PolishRetailBonds.BOND_TYPES['ROR']['swap_discount']
+    assert float(last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN])==pytest.approx(discount)
+    assert float(last_row[PolishRetailBonds.DIVIDEND_COLUMN])==pytest.approx(float(at_maturity)-discount)
 
 
 def test_realized_profit_column_reflects_the_early_redemption_fee_at_cancellation(make_source_dir):
@@ -1147,11 +1180,15 @@ def test_realized_profit_column_reflects_the_early_redemption_fee_at_cancellatio
     data=PolishRetailBonds(bonds_dir).data
 
     gross_at_cancellation=_expected_profit(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
-    expected_at_cancellation=_apply_early_redemption_fee(gross_at_cancellation, 'ROR', amount=1.0)
+    expected_at_cancellation=_apply_early_redemption_fee(gross_at_cancellation, 'ROR', amount=1.0, floored=False)
+    paid_out=_expected_dividend(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, include_day=False)
 
+    # The months already paid out stay in Dividend; Realized_profit is the running month's
+    # interest minus the fee (negative here: the fee is larger).
     last_row=data.iloc[-1]
-    assert float(last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN])==pytest.approx(expected_at_cancellation)
-    assert last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN]==pytest.approx(last_row[PolishRetailBonds.PROFIT_COLUMN])
+    assert float(last_row[PolishRetailBonds.PROFIT_COLUMN])==pytest.approx(expected_at_cancellation)
+    assert float(last_row[PolishRetailBonds.DIVIDEND_COLUMN])==pytest.approx(paid_out)
+    assert float(last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN])==pytest.approx(expected_at_cancellation-paid_out)
 
 
 def test_realized_profit_column_sums_correctly_across_partial_cancellation_tranches(make_source_dir):
@@ -1174,22 +1211,21 @@ def test_realized_profit_column_sums_correctly_across_partial_cancellation_tranc
     data=PolishRetailBonds(bonds_dir).data
 
     half_frozen=_apply_early_redemption_fee(
-        _expected_profit(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=5.0), 'ROR', amount=5.0)
+        _expected_profit(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=5.0), 'ROR', amount=5.0, floored=False)
+    half_paid_out=_expected_dividend(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, amount=5.0, include_day=False)
 
     last_row=data.iloc[-1]
-    # The cancelled tranche's frozen interest is already fully realized (Realized_profit); the
-    # other tranche is still held (its accrual is still in Profit_without_dividends, not
-    # Realized_profit yet).
-    assert float(last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN])==pytest.approx(half_frozen)
+    # The cancelled tranche's settlement (running month minus the fee) is realized; its paid
+    # months are dividends, like the held tranche's. The held tranche's running month is still
+    # in Profit_without_dividends, not Realized_profit yet.
+    assert float(last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN])==pytest.approx(half_frozen-half_paid_out)
     assert last_row[PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN]>0.0
 
 
-def test_no_dividend_column_bonds_realized_profit_does_not_leak_into_portfolios_dividend_column(make_source_dir, make_tickers_json):
-    """Bonds pay no real dividend, so - matching Commodity/Crypto's own precedent of just not
-    having a Dividend column when there's nothing real to report - PolishRetailBonds doesn't
-    produce one either. Portfolio.DIVIDEND_COLUMN, summed generically across whatever each
-    source's own DataFrame happens to carry, must therefore come out as exactly the Stock
-    source's own dividend - the bond's Realized_profit must not leak into it."""
+def test_bonds_realized_profit_does_not_leak_into_portfolios_dividend_column(make_source_dir, make_tickers_json):
+    """OTS pays its interest together with principal at redemption, so its DIVIDEND_COLUMN stays
+    0 and Portfolio.DIVIDEND_COLUMN, summed across every source, must come out as exactly the
+    Stock source's own dividend - the bond's Realized_profit must not leak into it."""
     from Portfolio_calculator_library import Portfolio
 
     stock_dir=make_source_dir('stocks', {
@@ -1209,8 +1245,8 @@ def test_no_dividend_column_bonds_realized_profit_does_not_leak_into_portfolios_
     portfolio=Portfolio({'main': {stock_dir: 'stock', bonds_dir: 'bonds'}}, tickers_json=tickers_json, currency_to='usd')
 
     from Portfolio_calculator_library import PolishRetailBonds as PRB
-    assert not hasattr(PRB, 'DIVIDEND_COLUMN')
     bonds_alone=PRB(bonds_dir, 'usd')
+    assert (bonds_alone.data[PRB.DIVIDEND_COLUMN]==0).all()
     bond_realized_profit=bonds_alone.data[PRB.REALIZED_PROFIT_COLUMN].iloc[-1]
     assert bond_realized_profit>0.0
 
@@ -1232,3 +1268,306 @@ def test_capital_invested_does_not_double_count_a_matured_issue_rolled_into_the_
     assert bonds.total_money_invested==pytest.approx(200.0)
     assert float(bonds.total_capital_invested)==pytest.approx(100.0)
     assert bonds.distribution_by_ticker_capital_invested=={'OTS': pytest.approx(100.0)}
+
+# --- Interest paid out as dividends (ROR/DOR/COI) ---
+
+def test_ror_pays_each_months_interest_out_as_dividend(make_source_dir):
+    """Every day: Dividend is the interest accrued up to the last month-end (net of tax), Profit is
+    still the whole accrual, and Profit_without_dividends only the running month's part."""
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    data=PolishRetailBonds(bonds_dir).data
+
+    # One cent of tolerance: the class rounds a running sum, the helper a closed form, so a value
+    # landing on half a cent can round either way.
+    cent=0.011
+    for day, row in data.iterrows():
+        profit=_expected_profit(start, day, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
+        dividend=_expected_dividend(start, day, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
+        assert float(row[PolishRetailBonds.PROFIT_COLUMN])==pytest.approx(profit, abs=cent), day
+        assert float(row[PolishRetailBonds.DIVIDEND_COLUMN])==pytest.approx(dividend, abs=cent), day
+        assert float(row[PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN])==pytest.approx(profit-dividend, abs=2*cent), day
+        assert row[PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN]+row[PolishRetailBonds.DIVIDEND_COLUMN]==row[PolishRetailBonds.PROFIT_COLUMN]
+        assert row[PolishRetailBonds.REALIZED_PROFIT_COLUMN]==0
+        assert row[PolishRetailBonds.PROFIT_WITHOUT_REALIZED_COLUMN]==row[PolishRetailBonds.PROFIT_COLUMN]
+        assert row[PolishRetailBonds.PROFIT_EXCLUDING_DIVIDEND_COLUMN]==row[PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN]
+
+    # The first month-end pays everything accrued so far: nothing is left unpaid that day.
+    first_payout=pd.Timestamp(start)+pd.DateOffset(months=1)-pd.DateOffset(days=1)
+    assert data.loc[first_payout, PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN]==0
+    assert data.loc[first_payout-pd.DateOffset(days=1), PolishRetailBonds.DIVIDEND_COLUMN]==0
+    assert data.loc[first_payout, PolishRetailBonds.DIVIDEND_COLUMN]>0
+
+
+def test_current_value_holds_only_the_interest_not_yet_paid_out(make_source_dir):
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,2,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    bonds=PolishRetailBonds(bonds_dir)
+
+    last_row=bonds.data.iloc[-1]
+    unpaid=last_row[PolishRetailBonds.PROFIT_COLUMN]-last_row[PolishRetailBonds.DIVIDEND_COLUMN]
+    assert last_row[PolishRetailBonds.DIVIDEND_COLUMN]>0
+    assert float(bonds.total_current_value)==pytest.approx(2*PolishRetailBonds.NOMINAL_VALUE+float(unpaid))
+    assert bonds.total_revenue==last_row[PolishRetailBonds.PROFIT_COLUMN]
+
+
+def test_matured_ror_has_paid_all_its_interest_out(make_source_dir):
+    """The last month's interest is paid on maturity day like every other month's, so nothing of
+    it is left for Realized_profit (no swap discount here)."""
+    start=date.today()-timedelta(days=400)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    data=PolishRetailBonds(bonds_dir).data
+
+    maturity=pd.Timestamp(start)+pd.DateOffset(months=12)-pd.DateOffset(days=1)
+    expected=_expected_profit(start, maturity, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
+    last_row=data.iloc[-1]
+    assert float(last_row[PolishRetailBonds.DIVIDEND_COLUMN])==pytest.approx(expected)
+    assert float(last_row[PolishRetailBonds.PROFIT_COLUMN])==pytest.approx(expected)
+    assert last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN]==0
+    assert last_row[PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN]==0
+    assert last_row[PolishRetailBonds.MONEY_INVESTED_COLUMN]==0
+    assert data.loc[maturity, PolishRetailBonds.PROFIT_WITHOUT_DIVIDEND_COLUMN]==0
+
+
+def test_dor_pays_monthly_and_coi_pays_yearly(make_source_dir):
+    start=date.today()-timedelta(days=500)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},DOR0727,1,0.5,4.0,False\n"
+        f"{start.isoformat()},COI0929,1,1.25,5.0,False\n"
+    ), rate_row="01-2020,6.0\n", inflation_row="01-2020,4.0\n")
+    bonds=PolishRetailBonds(bonds_dir)
+    today=bonds.data.index[-1]
+
+    # DOR reads interest_rate.csv (6.0), COI inflation_rate.csv (4.0); the holdings' sum is
+    # self.data, so each type's own dividend is checked through the sum of both expectations.
+    dor=_expected_dividend(start, today, 'DOR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
+    coi=_expected_dividend(start, today, 'COI', initial_coupon=5.0, additional_coupon=1.25, external_rate=4.0)
+    assert float(bonds.data[PolishRetailBonds.DIVIDEND_COLUMN].iloc[-1])==pytest.approx(dor+coi)
+    # COI's single payout so far is its first year's interest - nothing of the second year yet.
+    assert _last_payout_day(start, today, 'COI')==pd.Timestamp(start)+pd.DateOffset(months=12)-pd.DateOffset(days=1)
+    assert coi==_expected_profit(start, pd.Timestamp(start)+pd.DateOffset(months=12)-pd.DateOffset(days=1), 'COI',
+                                 initial_coupon=5.0, additional_coupon=1.25, external_rate=4.0)
+    assert dor>0 and coi>0
+
+
+@pytest.mark.parametrize('isin', ['OTS0826', 'TOS0128', 'EDO0135', 'ROS0131', 'ROD0137'])
+def test_types_paying_at_redemption_pay_no_dividend(make_source_dir, isin):
+    start=date.today()-timedelta(days=500)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},{isin},1,1.0,5.0,False\n"
+    ))
+    data=PolishRetailBonds(bonds_dir).data
+    assert (data[PolishRetailBonds.DIVIDEND_COLUMN]==0).all()
+    assert data[PolishRetailBonds.PROFIT_COLUMN].iloc[-1]>0
+
+
+def test_fee_in_the_first_period_is_still_floored_at_zero(make_source_dir):
+    """Nothing has been paid out yet in the first period, so the fee can only take the interest
+    accrued so far, never principal - as before."""
+    start=date.today()-timedelta(days=100)
+    cancel_date=start+timedelta(days=10)
+    bonds_dir=make_bonds_dir(
+        make_source_dir,
+        buy_csv=(
+            "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+            f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+        ),
+        rate_row="01-2020,6.0\n",
+        cancel_csv=(
+            "date,isin,cancel_date,amount_of_units\n"
+            f"{start.isoformat()},ROR0927,{cancel_date.isoformat()},1\n"
+        ),
+    )
+    last_row=PolishRetailBonds(bonds_dir).data.iloc[-1]
+    gross=_expected_profit(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
+    assert 0<gross<PolishRetailBonds.BOND_TYPES['ROR']['early_redemption_fee']
+    assert last_row[PolishRetailBonds.PROFIT_COLUMN]==0
+    assert last_row[PolishRetailBonds.DIVIDEND_COLUMN]==0
+    assert last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN]==0
+
+
+def test_fee_after_the_first_period_can_reduce_principal(make_source_dir):
+    """Months already paid out stay paid, so a fee larger than the running month's interest comes
+    out of principal: Realized_profit goes negative and Profit ends below the dividends."""
+    start=date.today()-timedelta(days=100)
+    cancel_date=pd.Timestamp(start)+pd.DateOffset(months=1)+pd.DateOffset(days=3)
+    bonds_dir=make_bonds_dir(
+        make_source_dir,
+        buy_csv=(
+            "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+            f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+        ),
+        rate_row="01-2020,6.0\n",
+        cancel_csv=(
+            "date,isin,cancel_date,amount_of_units\n"
+            f"{start.isoformat()},ROR0927,{cancel_date.date().isoformat()},1\n"
+        ),
+    )
+    data=PolishRetailBonds(bonds_dir).data
+    last_row=data.iloc[-1]
+
+    paid_out=_expected_dividend(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, include_day=False)
+    running=_expected_profit(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)-paid_out
+    fee=PolishRetailBonds.BOND_TYPES['ROR']['early_redemption_fee']
+    assert paid_out>0 and running<fee
+    assert float(last_row[PolishRetailBonds.DIVIDEND_COLUMN])==pytest.approx(paid_out)
+    assert float(last_row[PolishRetailBonds.REALIZED_PROFIT_COLUMN])==pytest.approx(round(running-fee, 2))
+    assert float(last_row[PolishRetailBonds.PROFIT_COLUMN])==pytest.approx(round(paid_out+running-fee, 2))
+    assert last_row[PolishRetailBonds.MONEY_INVESTED_COLUMN]==0
+
+
+def test_cancellation_on_a_month_end_settles_that_month_with_the_fee(make_source_dir):
+    """A cancellation's own day is no payout even when it is a period's last day: that month's
+    interest is part of the redemption, minus the fee."""
+    start=date.today()-timedelta(days=100)
+    cancel_date=pd.Timestamp(start)+pd.DateOffset(months=2)-pd.DateOffset(days=1)
+    bonds_dir=make_bonds_dir(
+        make_source_dir,
+        buy_csv=(
+            "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+            f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+        ),
+        rate_row="01-2020,6.0\n",
+        cancel_csv=(
+            "date,isin,cancel_date,amount_of_units\n"
+            f"{start.isoformat()},ROR0927,{cancel_date.date().isoformat()},1\n"
+        ),
+    )
+    last_row=PolishRetailBonds(bonds_dir).data.iloc[-1]
+    first_month=_expected_dividend(start, cancel_date, 'ROR', initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0, include_day=False)
+    assert first_month==_expected_profit(start, pd.Timestamp(start)+pd.DateOffset(months=1)-pd.DateOffset(days=1), 'ROR',
+                                         initial_coupon=4.0, additional_coupon=0.5, external_rate=6.0)
+    assert float(last_row[PolishRetailBonds.DIVIDEND_COLUMN])==pytest.approx(first_month)
+
+
+def test_a_payout_is_money_taken_out_of_the_portfolio(make_source_dir):
+    """Portfolio's Cash_flow on a payout day is minus the interest paid, and Profit and TWR don't
+    jump on it - the interest only moved from the held value to Dividend."""
+    from Portfolio_calculator_library import Portfolio
+
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,10,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    portfolio=Portfolio({'main': {bonds_dir: 'bonds'}}, currency_to='pln')
+    data=portfolio.data
+
+    payout=pd.Timestamp(start)+pd.DateOffset(months=1)-pd.DateOffset(days=1)
+    previous=payout-pd.DateOffset(days=1)
+    paid=data.loc[payout, Portfolio.DIVIDEND_COLUMN]-data.loc[previous, Portfolio.DIVIDEND_COLUMN]
+    assert paid>0
+    assert data.loc[payout, Portfolio.CASH_FLOW_COLUMN]==-paid
+    # Other days of the month: no cash flow at all.
+    assert data.loc[previous, Portfolio.CASH_FLOW_COLUMN]==0
+    daily_gain=data.loc[previous, Portfolio.PROFIT_COLUMN]-data.loc[previous-pd.DateOffset(days=1), Portfolio.PROFIT_COLUMN]
+    assert abs(data.loc[payout, Portfolio.PROFIT_COLUMN]-data.loc[previous, Portfolio.PROFIT_COLUMN]-daily_gain)<=Decimal('0.02')
+    assert data[Portfolio.TWR_COLUMN].iloc[-1]>0
+    assert float(portfolio.total_capital_invested)==pytest.approx(10*PolishRetailBonds.NOMINAL_VALUE)
+
+
+# --- interest_payouts: one row per holding and payout, in PLN ---
+
+def test_interest_payouts_list_every_paid_month_with_gross_and_tax(make_source_dir):
+    """A full period's gross interest is N * rate / 12 for ROR, whatever the month's length; the
+    net of all payouts matches DIVIDEND_COLUMN (PLN, so no FX), up to a cent of rounding each."""
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,10,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    bonds=PolishRetailBonds(bonds_dir)
+    payouts=bonds.interest_payouts
+
+    expected_days=[pd.Timestamp(start)+pd.DateOffset(months=k)-pd.DateOffset(days=1) for k in range(1, 13)]
+    expected_days=[day for day in expected_days if day<=bonds.data.index[-1]]
+    assert list(payouts[PolishRetailBonds.PAYOUT_DATE_COLUMN])==expected_days
+    assert list(payouts[PolishRetailBonds.PAYOUT_PERIOD_COLUMN])==list(range(1, len(expected_days)+1))
+    assert (payouts[PolishRetailBonds.PAYOUT_PERIODS_COLUMN]==12).all()
+    assert (payouts[PolishRetailBonds.PAYOUT_ISIN_COLUMN]=='ROR0927').all()
+    assert (payouts[PolishRetailBonds.PAYOUT_PURCHASE_DATE_COLUMN]==pd.Timestamp(start)).all()
+    assert (payouts[PolishRetailBonds.PAYOUT_UNITS_COLUMN]==10).all()
+
+    gross=[float(value) for value in payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN]]
+    assert gross[0]==pytest.approx(round(1000*4.0/100/12, 2))
+    assert gross[1:]==[pytest.approx(round(1000*(6.0+0.5)/100/12, 2))]*(len(gross)-1)
+    tax=[float(value) for value in payouts[PolishRetailBonds.PAYOUT_TAX_COLUMN]]
+    assert tax==[pytest.approx(round(value*0.19, 2), abs=0.011) for value in gross]
+
+    net=sum(g-t for g, t in zip(gross, tax))
+    assert float(bonds.data[PolishRetailBonds.DIVIDEND_COLUMN].iloc[-1])==pytest.approx(net, abs=0.011*len(gross))
+
+
+def test_interest_payouts_sum_a_partially_cancelled_holdings_tranches(make_source_dir):
+    """Before the cancellation both tranches pay - one row with all 10 units; after it only the
+    6 units still held. The cancellation itself is no payout."""
+    start=date.today()-timedelta(days=200)
+    cancel_date=pd.Timestamp(start)+pd.DateOffset(months=2)+pd.DateOffset(days=5)
+    bonds_dir=make_bonds_dir(
+        make_source_dir,
+        buy_csv=(
+            "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+            f"{start.isoformat()},ROR0927,10,0.5,4.0,False\n"
+        ),
+        rate_row="01-2020,6.0\n",
+        cancel_csv=(
+            "date,isin,cancel_date,amount_of_units\n"
+            f"{start.isoformat()},ROR0927,{cancel_date.date().isoformat()},4\n"
+        ),
+    )
+    payouts=PolishRetailBonds(bonds_dir).interest_payouts
+
+    assert payouts[PolishRetailBonds.PAYOUT_DATE_COLUMN].is_unique
+    units=list(payouts[PolishRetailBonds.PAYOUT_UNITS_COLUMN])
+    assert units[:2]==[10, 10]
+    assert set(units[2:])=={6}
+    assert float(payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN].iloc[1])==pytest.approx(round(1000*6.5/100/12, 2))
+    assert float(payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN].iloc[2])==pytest.approx(round(600*6.5/100/12, 2))
+
+
+def test_interest_payouts_are_empty_for_types_paying_at_redemption_and_untaxed_with_tax_rate_zero(make_source_dir):
+    start=date.today()-timedelta(days=500)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},EDO0135,1,1.0,5.0,False\n"
+        f"{start.isoformat()},COI0929,1,1.25,5.0,False\n"
+    ))
+    payouts=PolishRetailBonds(bonds_dir, tax_rate=0.0).interest_payouts
+
+    assert set(payouts[PolishRetailBonds.PAYOUT_ISIN_COLUMN])=={'COI0929'}
+    assert len(payouts)==1  # COI's first year; EDO pays at redemption
+    assert payouts[PolishRetailBonds.PAYOUT_TAX_COLUMN].iloc[0]==0
+    assert float(payouts[PolishRetailBonds.PAYOUT_GROSS_COLUMN].iloc[0])==pytest.approx(5.0)
+
+    only_edo=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},EDO0135,1,1.0,5.0,False\n"
+    ))
+    empty=PolishRetailBonds(only_edo).interest_payouts
+    assert empty.empty
+    assert list(empty.columns)==[PolishRetailBonds.PAYOUT_DATE_COLUMN, PolishRetailBonds.PAYOUT_ISIN_COLUMN, PolishRetailBonds.PAYOUT_PURCHASE_DATE_COLUMN,
+                                 PolishRetailBonds.PAYOUT_PERIOD_COLUMN, PolishRetailBonds.PAYOUT_PERIODS_COLUMN, PolishRetailBonds.PAYOUT_UNITS_COLUMN,
+                                 PolishRetailBonds.PAYOUT_GROSS_COLUMN, PolishRetailBonds.PAYOUT_TAX_COLUMN]
+
+
+def test_interest_payouts_survive_the_disk_cache(make_source_dir, cache_dir):
+    start=date.today()-timedelta(days=100)
+    bonds_dir=make_bonds_dir(make_source_dir, buy_csv=(
+        "date,isin,amount_of_units,additional_coupon,initial_coupon,is_swapped\n"
+        f"{start.isoformat()},ROR0927,1,0.5,4.0,False\n"
+    ), rate_row="01-2020,6.0\n")
+    fresh=PolishRetailBonds(bonds_dir, cache_dir=cache_dir).interest_payouts
+    cached=PolishRetailBonds(bonds_dir, cache_dir=cache_dir).interest_payouts
+    assert len(fresh)>0
+    pd.testing.assert_frame_equal(fresh, cached)

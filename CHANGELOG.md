@@ -6,6 +6,90 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 pre-1.0: any release before 1.0.0 may include breaking changes to the public API, data formats,
 or file layout.
 
+## [0.7.0] - 2026-12-21
+
+### Changed
+- `Portfolio` and `Benchmark` compute their IRR at construction, as they already did `Twr`: the
+  `Irr` column is in `self.data` and `self.portfolio` exists as soon as the object is built, so
+  `Plot.money_plot`/`performance_plot`/`benchmark_comparison_plot`/`period_return_bar_plot`,
+  `resample()` and `calculate_money_earned_between_dates*` work without calling `calculate_irr()`
+  first (they used to raise `AttributeError` on a `Portfolio` that never had it called). Building
+  one takes longer: about 0.05 s for 2 years of history, 0.5 s for 10. `calculate_irr()` is still
+  there; calling it again recomputes the IRR and undoes a `resample()`. The lazy IRR guards in
+  `Plot` and `generate_report.py` are gone.
+- **Real cash flows, and swaps.** Cash flows used to be read from changes in `Money_invested` (cost
+  basis), so a sell took out only what had been paid for it, not what it brought in, and selling
+  one position to buy another counted the purchase as new money. `Portfolio.data` now has a
+  `Cash_flow` column - each day's money actually put in (buys, deposits) or taken out (sale
+  proceeds, dividends and interest paid out, maturities, withdrawals), derived from
+  `Money_invested - (Profit - Profit_without_dividends)` - and everything that needs cash flows uses
+  it. A sell and a buy on the same day net out, with no new CSV column: buying for more counts the
+  difference as new money, money left over counts as taken out. **This changes the reported
+  numbers of any portfolio with sells, dividends, bond maturities or withdrawals:**
+  - `Twr`: a day's inflow is its positive `Cash_flow`.
+  - `Irr`: discounts `Cash_flow` against the market value held (`Money_invested +
+    Profit_without_dividends`), instead of changes in `Money_invested` against `Money_invested +
+    Profit`. Dividends now count as received on the day they're paid.
+  - `simulate_benchmark`/`simulate_inflation` pass `Cash_flow` as the contributions, so a
+    `Benchmark`'s `Money_invested` is the net money put in (it can go negative after selling at a
+    gain) and no longer equals the portfolio's cost basis. `Benchmark.data` also has `Cash_flow`.
+  - Capital invested: `total_capital_invested` of a source, a part (new
+    `Portfolio.capital_invested_by_part`) and the whole `Portfolio` is the peak of their positions'
+    net contributions summed day by day, so a swap isn't counted twice; per ticker it is unchanged
+    (new `capital_invested_by_ticker`, absolute amounts, on every source and on `Portfolio`). The
+    `distribution_by_*_capital_invested`/`_capital_value` percentages are shares of their family's
+    own sum, not of `total_capital_invested`. `total_capital_value` is `total_capital_invested +
+    total_revenue`.
+  - `Plot.money_plot` shows net contributions vs. market value (stacked: net contributions and
+    `Profit`); its benchmark line is the benchmark's market value. `Plot.cashflow_plot` charts
+    `Cash_flow`.
+  - `Portfolio.resample()` sums `Cash_flow` per bucket instead of taking its last day.
+  - `generate_report.py`: net contributions (yearly and monthly tables, the monthly deposit chart,
+    period table, goal page's average deposit), TWR/IRR of parts and of a total of several
+    portfolios, and capital invested of parts and totals use the real cash flows. New texts for
+    `monthly.newest_first_net_contributions_change` and `goal.net_deposit_change_in_the` in every
+    language file.
+  - `generate_report.py`: the value charts (summary and total pages, and each part's page) draw
+    value against net contributions instead of the cost basis held, so a sell-and-buy at a gain no
+    longer looks like new money and the gap is the total profit; the "Current value" card of the
+    summary, total, part and goal pages shows net contributions instead of the cost basis. Keys
+    renamed in every language file: `summary.portfolio_value_vs_cost_basis` ->
+    `summary.portfolio_value_vs_net_contributions`, `part.value_vs_cost_basis` ->
+    `part.value_vs_net_contributions`, and `summary.cost_basis`, `part.cost`, `goal.cost_basis` ->
+    `summary.net_contributions`, `part.net_contributions`, `goal.net_contributions` (placeholder
+    `{contributions}`); `summary.cost_basis_of_held_assets` is gone (the legend uses
+    `common.net_contributions`).
+  - `generate_report.py`: the "Prices and trades" pages chart only the stocks/ETFs held today
+    (units summed over every directory); closed positions are counted in a note under the last
+    chart, and no position held means no price pages. `prices.position_closed` is replaced by
+    `prices.closed_positions_not_shown` in every language file.
+  - `twr_percent` takes the daily cash flow as its first argument instead of `Money_invested`; the
+    new `calculator_mixins.net_contributions`, `peak_capital` and `sum_by_day` helpers are shared.
+    `IrrMixin` needs a `CASH_FLOW_COLUMN` and a `_market_value()`; `calculate_irr()` no longer adds a
+    `Total_money` column, and the `PREV_MONEY_INVESTED_COLUMN`/`TOTAL_MONEY_COLUMN`/`CASHFLOW_COLUMN`
+    constants are gone.
+- **Bond interest paid out as dividends.** `ROR`/`DOR` (monthly) and `COI` (yearly) pay each
+  period's interest out on the period's last day, as their *listy emisyjne* say, but
+  `PolishRetailBonds` kept it in `Profit_without_dividends` until redemption, so current value
+  included interest already received and TWR was off. `PolishRetailBonds` now has a `Dividend`
+  column (interest paid out, net of tax, cumulative; 0 for `OTS` and the compounding types, which
+  pay at redemption): on a payout day the interest moves from `Profit_without_dividends` to
+  `Dividend`, `Profit` is unchanged, and `Portfolio`'s `Cash_flow` shows it as money taken out.
+  - `Realized_profit` = `Profit - Profit_without_dividends - Dividend`: for these types only the
+    swap discount and an early redemption's settlement are realized at the end.
+    `Profit_without_realized`/`Profit_excluding_dividends` follow `Stock`'s pattern.
+  - Early redemption of `ROR`/`DOR`/`COI` after the first period: the fee is no longer floored at
+    0. The interest already paid stays paid, so a fee larger than the running period's interest
+    reduces principal (`Realized_profit` negative). In the first period it is floored as before.
+  - `Portfolio.DIVIDEND_COLUMN`, `Plot.revenue_plot`/`dividend_income_plot` and the report's
+    dividend figures include bond interest paid out.
+  - `PolishRetailBonds.interest_payouts`: one row per holding and payout (date, isin, purchase
+    date, period of periods, units, gross and tax in PLN). The report lists each payout in the
+    transaction history as a dividend and its tax (note "interest, period 3/12", new text
+    `transactions.interest_period` in every language file), so the "Dividends by instrument"
+    table shows the bond issues too.
+  - Bonds cache tag bumped to `bonds-v8`.
+
 ## [0.6.3] - 2026-12-18
 
 ### Changed

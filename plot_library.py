@@ -10,6 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from .portfolio_calculator_library import Portfolio
 from .price_source_library import PriceSource
+from .calculator_mixins import net_contributions
 
 # Colorblind-safe categorical palette (fixed order, never cycled/generated).
 CATEGORICAL_COLORS=['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948']
@@ -34,7 +35,7 @@ class Plot:
     PERFORMANCE_PLOT_RESAMPLE_RULE_QUARTERLY='QE'
     PERFORMANCE_PLOT_RESAMPLE_RULE_YEARLY='YE'
     # Which return series performance_plot/benchmark_comparison_plot chart: 'irr' (money-weighted,
-    # Irr column - needs calculate_irr()) or 'twr' (time-weighted, Twr column - always present).
+    # Irr column) or 'twr' (time-weighted, Twr column) - both set when the Portfolio is built.
     PERFORMANCE_PLOT_METRIC_IRR='irr'
     PERFORMANCE_PLOT_METRIC_TWR='twr'
 
@@ -71,11 +72,8 @@ class Plot:
     TICKER_PRICE_PLOT_MIN_MARKER_SIZE=6
 
     def __init__(self, portfolio: Portfolio):
-        """portfolio: a constructed Portfolio. Methods reading portfolio.portfolio (money_plot,
-        performance_plot, benchmark_comparison_plot, period_return_bar_plot) need
-        portfolio.calculate_irr() to have run first - it's what creates portfolio.portfolio (see
-        ROADMAP.md: their own lazy guards can't create it). Every other method reads
-        portfolio.data or the distribution_by_* attributes and has no prerequisite."""
+        """portfolio: a constructed Portfolio. Its Irr/Twr columns and portfolio.portfolio exist
+        from construction, so no method has a prerequisite."""
         self.portfolio=portfolio
 
     @staticmethod
@@ -92,27 +90,19 @@ class Plot:
         """One Benchmark column (Decimal - cast to float), reindexed (ffill) onto index, for a
         direct overlay against the portfolio's own same-shaped series - used by money_plot's/
         revenue_plot's own benchmark= overlay. Benchmark's own .data is always present from
-        construction, no calculate_irr()/... prerequisite (unlike its .portfolio, see
-        _benchmark_irr below)."""
+        construction."""
         return benchmark.data[column].astype(float).reindex(index).ffill()
 
     def _benchmark_irr(self, benchmark, resample_rule: str) -> pd.Series:
-        """Benchmark's own IRR, resampled (ffill) to resample_rule - runs calculate_irr() first
-        if it hasn't yet (unlike self.portfolio, a Benchmark may have no .portfolio at all on a
-        first-ever call, so hasattr guards that instead of raising). Shared by
+        """Benchmark's own IRR, resampled (ffill) to resample_rule. Shared by
         benchmark_comparison_plot and performance_plot's own benchmark= overlay."""
-        if not hasattr(benchmark, 'portfolio') or benchmark.IRR_COLUMN not in benchmark.portfolio.columns:
-            benchmark.calculate_irr()
         return benchmark.portfolio[benchmark.IRR_COLUMN].resample(resample_rule).ffill()
 
     def _portfolio_return(self, metric: str) -> tuple:
         """(return series, y-axis title) for performance_plot/benchmark_comparison_plot's metric.
-        'irr' runs calculate_irr() first if portfolio.portfolio lacks the Irr column (see ROADMAP.md
-        for why that guard can't create portfolio.portfolio itself); 'twr' reads portfolio.data,
-        where Twr is always present."""
+        'irr' reads portfolio.portfolio (resampled, if resample() was called), 'twr' reads
+        portfolio.data."""
         if metric==self.PERFORMANCE_PLOT_METRIC_IRR:
-            if self.portfolio.IRR_COLUMN not in self.portfolio.portfolio.columns:
-                self.portfolio.calculate_irr()
             return self.portfolio.portfolio[self.portfolio.IRR_COLUMN], "IRR (%)"
         if metric==self.PERFORMANCE_PLOT_METRIC_TWR:
             return self.portfolio.data[self.portfolio.TWR_COLUMN], "TWR (%)"
@@ -126,28 +116,37 @@ class Plot:
         return benchmark.data[benchmark.TWR_COLUMN].resample(resample_rule).ffill()
 
     def money_plot(self, kind: str=MONEY_PLOT_KIND_PLOT, benchmark=None, benchmark_name: str='Benchmark', path_to_save_fig: str=None):
-        """Money invested vs. total revenue over time.
-        kind: 'plot' — two overlaid line plots, or 'stacked_plot' — stacked area plot.
+        """Net contributions vs. market value over time.
+        Net contributions: the user's own money still in - everything put in minus everything
+        taken back out (sale proceeds, dividends and interest paid out, withdrawals), see
+        calculator_mixins.net_contributions; a swap leaves it unchanged. Market value: what is held
+        (Money_invested + Profit_without_dividends). Market value minus net contributions is
+        Profit.
+        kind: 'plot' — two overlaid line plots, or 'stacked_plot' — stacked area plot of net
+        contributions and Profit (adding up to market value).
         benchmark: optional Benchmark (from Portfolio.simulate_benchmark) to overlay - its own
-        revenue (Money_invested + Profit), reindexed (ffill) onto this portfolio's own dates, as
-        an extra line regardless of kind - so a benchmark trailing in IRR% but ahead in absolute
-        money (or vice versa, see performance_plot's own IRR-only comparison) is visible directly.
+        market value (Money_invested + Profit: its Money_invested is the same net contributions),
+        reindexed (ffill) onto this portfolio's own dates, as an extra line regardless of kind - so
+        a benchmark trailing in IRR% but ahead in absolute money (or vice versa, see
+        performance_plot's own IRR-only comparison) is visible directly.
         benchmark_name: legend label for the benchmark's line, used only when benchmark is given."""
         dataframe=self.portfolio.portfolio
-        # MONEY_INVESTED_COLUMN/PROFIT_COLUMN are Decimal - cast to float for plotly, which
-        # doesn't render Decimal values.
+        # The money columns are Decimal - cast to float for plotly, which doesn't render Decimal
+        # values. Read as levels, not summed from Cash_flow, so a resample() doesn't affect them.
         money_invested=dataframe[self.portfolio.MONEY_INVESTED_COLUMN].astype(float)
         profit=dataframe[self.portfolio.PROFIT_COLUMN].astype(float)
-        revenue=money_invested+profit
+        profit_without_dividends=dataframe[self.portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN].astype(float)
+        contributions=net_contributions(money_invested, profit, profit_without_dividends)
+        market_value=money_invested+profit_without_dividends
 
         if kind==self.MONEY_PLOT_KIND_PLOT:
             traces=[
-                go.Scatter(x=dataframe.index, y=money_invested, mode='lines', name='Money_invested'),
-                go.Scatter(x=dataframe.index, y=revenue, mode='lines', name='Revenue'),
+                go.Scatter(x=dataframe.index, y=contributions, mode='lines', name='Net contributions'),
+                go.Scatter(x=dataframe.index, y=market_value, mode='lines', name='Market value'),
             ]
         elif kind==self.MONEY_PLOT_KIND_STACKED_PLOT:
             traces=[
-                go.Scatter(x=dataframe.index, y=money_invested, mode='lines', name='Money_invested', stackgroup='one'),
+                go.Scatter(x=dataframe.index, y=contributions, mode='lines', name='Net contributions', stackgroup='one'),
                 go.Scatter(x=dataframe.index, y=profit, mode='lines', name='Profit', stackgroup='one'),
             ]
         else:
@@ -156,7 +155,7 @@ class Plot:
         if benchmark is not None:
             benchmark_money_invested=self._reindex_benchmark_column(benchmark, benchmark.MONEY_INVESTED_COLUMN, dataframe.index)
             benchmark_profit=self._reindex_benchmark_column(benchmark, benchmark.PROFIT_COLUMN, dataframe.index)
-            traces.append(go.Scatter(x=dataframe.index, y=benchmark_money_invested+benchmark_profit, mode='lines', name=f'{benchmark_name} revenue'))
+            traces.append(go.Scatter(x=dataframe.index, y=benchmark_money_invested+benchmark_profit, mode='lines', name=f'{benchmark_name} market value'))
 
         fig=go.Figure(data=traces)
         fig.update_layout(xaxis_title="Time", yaxis_title="Money", legend=dict(x=0, y=1))
@@ -173,7 +172,7 @@ class Plot:
         kind='candlestick' - a second series doesn't overlay cleanly on a candlestick.
         benchmark_name: legend label for the benchmark's line, used only when benchmark is given.
         metric: 'irr' (default) - money-weighted, how the investor's own money did, contribution
-        timing included; needs calculate_irr(). Or 'twr' - time-weighted, how the investments did
+        timing included. Or 'twr' - time-weighted, how the investments did
         regardless of when money went in/out; the usual basis for comparing against an index or
         fund. Both are cumulative since the start, not annualized."""
         series, axis_title=self._portfolio_return(metric)
@@ -239,12 +238,10 @@ class Plot:
 
     def revenue_plot(self, include_dividends: bool=True, benchmark=None, benchmark_name: str='Benchmark', path_to_save_fig: str=None):
         """Portfolio revenue (total gain) over time - a simpler, non-IRR read of performance.
-        Reads self.portfolio.data, not .portfolio, so unlike performance_plot/
-        period_return_bar_plot it needs no prior calculate_irr()/
-        calculate_money_earned_between_dates_column() call.
+        Reads self.portfolio.data, not .portfolio, so a resample() doesn't affect it.
         include_dividends: True - single 'Revenue' line (Profit as-is); False - two lines,
         dividends backed out of revenue and shown separately. DIVIDEND_COLUMN defaults to 0 if
-        absent (no Stock source).
+        absent (no Stock or bonds source).
         benchmark: optional Benchmark (from Portfolio.simulate_benchmark) to overlay - its own
         Profit, reindexed (ffill) onto this portfolio's own dates, as an extra line.
         benchmark_name: legend label for the benchmark's line, used only when benchmark is given."""
@@ -274,8 +271,8 @@ class Plot:
     def drawdown_plot(self, method: str=DRAWDOWN_PLOT_METHOD_TWR, path_to_save_fig: str=None):
         """Running peak-to-trough decline over time, as a percentage off its own running
         all-time high - a risk view money_plot/revenue_plot don't show. Reads
-        self.portfolio.data, not .portfolio, so - like revenue_plot - it needs no prior
-        calculate_irr()/resample()/calculate_money_earned_between_dates_column() call.
+        self.portfolio.data, not .portfolio, so - like revenue_plot - a resample() doesn't
+        affect it.
         method: 'twr' (default) - drawdown of the time-weighted return index (1 + Twr/100, see
         calculator_mixins.twr_percent), so deposits, withdrawals, sells and bond maturities don't
         register as gains or losses - only market moves, dividends and interest do. The usual "how deep did the investments fall"
@@ -307,16 +304,16 @@ class Plot:
         self._render(fig, path_to_save_fig)
 
     def cashflow_plot(self, resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_MONTHLY, path_to_save_fig: str=None):
-        """Net contributions (positive bars) and withdrawals (negative bars) per resample_rule
-        period - Money_invested's day-over-day diffs, summed per bucket - complementing
+        """Money put in (positive bars) and taken out (negative bars) per resample_rule period -
+        Portfolio's Cash_flow, summed per bucket: buys and deposits in, sale proceeds, dividends
+        and interest paid out and withdrawals out, so a swap nets to nothing - complementing
         money_plot's cumulative view with how much actually moved in/out each period. Reads
-        self.portfolio.data, not .portfolio, so - like revenue_plot - it needs no prior
-        calculate_irr()/resample()/calculate_money_earned_between_dates_column() call."""
+        self.portfolio.data, not .portfolio, so - like revenue_plot - a resample() doesn't
+        affect it."""
         dataframe=self.portfolio.data
-        # MONEY_INVESTED_COLUMN is Decimal - cast to float for plotly, which doesn't render
-        # Decimal values.
-        money_invested=dataframe[self.portfolio.MONEY_INVESTED_COLUMN].astype(float)
-        daily_cashflow=money_invested.diff().fillna(0.0)
+        # CASH_FLOW_COLUMN is Decimal - cast to float for plotly, which doesn't render Decimal
+        # values.
+        daily_cashflow=dataframe[self.portfolio.CASH_FLOW_COLUMN].astype(float)
         periodic_cashflow=daily_cashflow.resample(resample_rule).sum()
 
         colors=[COLOR_GOOD if value>=0 else COLOR_CRITICAL for value in periodic_cashflow]
@@ -333,8 +330,8 @@ class Plot:
         back to Profit. Realized profit is Profit minus Profit_without_realized - the latter
         (unrealized gain on positions still held, plus dividends collected along the way,
         excluding gain/loss already locked in by a sell) is always present, unlike Dividend.
-        Reads self.portfolio.data, not .portfolio, so - like revenue_plot - it needs no prior
-        calculate_irr()/resample()/calculate_money_earned_between_dates_column() call."""
+        Reads self.portfolio.data, not .portfolio, so - like revenue_plot - a resample() doesn't
+        affect it."""
         dataframe=self.portfolio.data
         # PROFIT_COLUMN/PROFIT_WITHOUT_REALIZED_COLUMN are Decimal - cast to float for plotly,
         # which doesn't render Decimal values.
@@ -353,11 +350,12 @@ class Plot:
     def dividend_income_plot(self, resample_rule: str=PERFORMANCE_PLOT_RESAMPLE_RULE_MONTHLY, path_to_save_fig: str=None):
         """Dividends actually received per resample_rule period, as bars - Dividend's cumulative
         series diffed and summed per bucket - unlike revenue_plot's cumulative dividend line.
-        DIVIDEND_COLUMN defaults to 0 if absent (no Stock source). By period only, not by ticker -
+        DIVIDEND_COLUMN defaults to 0 if absent (no Stock or bonds source); bond interest paid out
+        (ROR/DOR/COI) counts. By period only, not by ticker -
         DIVIDEND_COLUMN is already summed across every ticker by the time it reaches
         self.portfolio.data, and Portfolio doesn't separately retain a per-ticker daily series.
-        Reads self.portfolio.data, not .portfolio, so - like revenue_plot - it needs no prior
-        calculate_irr()/resample()/calculate_money_earned_between_dates_column() call."""
+        Reads self.portfolio.data, not .portfolio, so - like revenue_plot - a resample() doesn't
+        affect it."""
         dataframe=self.portfolio.data
         # DIVIDEND_COLUMN is Decimal - cast to float for plotly, which doesn't render Decimal
         # values.
@@ -378,8 +376,7 @@ class Plot:
         as the bar and its estimated yearly cost on what's held today as the bar's label; the
         title carries the portfolio's weighted_ter. Or 'cost' - estimated fees paid so far over
         time (Ter_cost, cumulative), defaulting to 0 if absent (no Stock source).
-        Reads self.portfolio.data/ter_* attributes, so - like revenue_plot - it needs no prior
-        calculate_irr() call."""
+        Reads self.portfolio.data/ter_* attributes."""
         if kind==self.TER_PLOT_KIND_TICKER:
             funds=sorted(((ticker, ter) for ticker, ter in self.portfolio.ter_by_ticker.items() if ter>0), key=lambda pair: pair[1], reverse=True)
             tickers=[ticker for ticker, _ in funds]
@@ -421,8 +418,7 @@ class Plot:
         Native currency throughout: the line is the price yfinance quotes it in, and the markers
         use price_of_unit as written in the CSV.
         Fetches the price history at call time (through PriceSource) - Portfolio doesn't keep it,
-        only the Profit/Money_invested columns derived from it. Reads no portfolio.data, so it
-        needs no prior calculate_irr() call."""
+        only the Profit/Money_invested columns derived from it. Reads no portfolio.data."""
         ticker=self.portfolio.stock_ticker(ticker)
         transactions=self.portfolio.stock_transactions(ticker)
         if transactions.empty:

@@ -85,7 +85,7 @@
     "per_year": "{twr_annual} в год",
     "since_inception_by_contribution_timing": "с начала, с учётом сроков взносов",
     "per_year_irr_annual": "{irr_annual} в год",
-    "cost_basis": "базовая стоимость: {currently_invested}",
+    "net_contributions": "чистые взносы: {contributions}",
     "of_capital": "{revenue_on_capital} от капитала",
     "time_weighted_return_twr": "Взвешенная по времени доходность (TWR)",
     "money_weighted_return_irr": "Взвешенная по деньгам доходность (IRR)",
@@ -94,9 +94,8 @@
     "closed_and_redeemed_positions": "закрытые и погашенные позиции",
     "received_in_total_after_tax": "получено всего (после налога)",
     "now": "{max_drawdown_date:%Y-%m-%d}; сейчас {current_drawdown}",
-    "portfolio_value_vs_cost_basis": "Стоимость портфеля и базовая стоимость",
+    "portfolio_value_vs_net_contributions": "Стоимость портфеля и чистые взносы",
     "current_value_cost_unrealized_profit": "Текущая стоимость (базовая + нереализованная прибыль)",
-    "cost_basis_of_held_assets": "Базовая стоимость удерживаемых активов",
     "cumulative_total_profit_realized_unrealized": "Накопленная общая прибыль (реализованная + нереализованная + дивиденды)",
     "same_contributions": "{benchmark_name} (те же взносы)"
   },
@@ -194,6 +193,7 @@
     "purchased": "куплена {bought:%Y-%m-%d}",
     "at_the_closing_price": "по цене закрытия",
     "fee": "комиссия {fee}",
+    "interest_period": "проценты, период {period}/{periods}",
     "transaction_history": "История операций",
     "operations": "Операций: {transactions_count}",
     "date": "Дата",
@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Месяц",
     "month_by_month": "По месяцам",
-    "newest_first_net_contributions_change": "Сначала новые. Чистые взносы = изменение базовой стоимости удерживаемых активов за месяц."
+    "newest_first_net_contributions_change": "Сначала новые. Чистые взносы = вложенные деньги минус выведенные (продажи, дивиденды) за месяц."
   },
   "risk": {
     "risk_analysis": "Анализ рисков",
@@ -312,13 +312,13 @@
     "directories": "каталогов: {directories_count}",
     "from": "с {start:%Y-%m-%d}",
     "report_currency": "валюта отчёта: {currency}",
-    "cost": "затраты: {invested}",
+    "net_contributions": "чистые взносы: {contributions}",
     "of_capital": "{return_on_capital} от капитала",
     "by_contribution_timing": "с учётом сроков взносов",
     "received_in_total": "получено всего",
     "closed_redeemed": "закрыто/погашено",
     "now": "сейчас {current_drawdown}",
-    "value_vs_cost_basis": "Стоимость и базовая стоимость ({currency})",
+    "value_vs_net_contributions": "Стоимость и чистые взносы ({currency})",
     "value": "Стоимость",
     "cumulative_twr": "Накопленный TWR (%)",
     "monthly_profit": "Месячная прибыль ({currency})",
@@ -330,7 +330,7 @@
   "prices": {
     "prices_and_trades": "Цены и сделки",
     "closing_price_in_the_quote": "Цена закрытия в валюте котировки. ▲ покупка, ▼ продажа (по цене сделки). Пунктирная линия: средняя стоимость.",
-    "position_closed": "позиция закрыта",
+    "closed_positions_not_shown": "Закрытые позиции не показаны: {closed_count}. Их сделки есть в истории операций.",
     "units_avg_cost": "{units} шт. · средняя стоимость {average}",
     "could_not_fetch_prices": "Не удалось получить цены",
     "last": " · последняя {last} ({last_2})"
@@ -355,7 +355,7 @@
     "goal": "цель: {goal}",
     "of_the_goal": "{progress} цели",
     "to_go": "осталось {remaining}",
-    "cost_basis": "базовая стоимость: {iloc}",
+    "net_contributions": "чистые взносы: {contributions}",
     "to_go_2": "Осталось",
     "of_the_way_ahead": "{progress} пути пройдено",
     "average_deposit_month": "Средний взнос / месяц",
@@ -376,7 +376,7 @@
     "estimated_date": "Ожидаемая дата",
     "the_projection_assumes_a_constant": "• Прогноз исходит из постоянного ежемесячного взноса (чистое среднее за последний год) и постоянной годовой доходности – это иллюстрация, а не обещание.",
     "the_rate_in_the_projection": "• Курс {currency}/{goal_currency} в прогнозе фиксирован (сегодняшний); в истории используется курс каждого дня.",
-    "net_deposit_change_in_the": "• Чистый взнос = изменение базовой стоимости удерживаемых активов, как в симуляции бенчмарка."
+    "net_deposit_change_in_the": "• Чистый взнос = вложенные деньги минус выведенные (продажи, дивиденды), как в симуляции бенчмарка."
   },
   "methodology": {
     "methodology_and_glossary": "Методология и глоссарий",

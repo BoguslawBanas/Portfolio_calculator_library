@@ -85,7 +85,7 @@
     "per_year": "{twr_annual} pro Jahr",
     "since_inception_by_contribution_timing": "seit Beginn, nach Zeitpunkt der Einzahlungen",
     "per_year_irr_annual": "{irr_annual} pro Jahr",
-    "cost_basis": "Einstandswert: {currently_invested}",
+    "net_contributions": "Nettoeinzahlungen: {contributions}",
     "of_capital": "{revenue_on_capital} des Kapitals",
     "time_weighted_return_twr": "Zeitgewichtete Rendite (TWR)",
     "money_weighted_return_irr": "Kapitalgewichtete Rendite (IRR)",
@@ -94,9 +94,8 @@
     "closed_and_redeemed_positions": "geschlossene und zurückgezahlte Positionen",
     "received_in_total_after_tax": "insgesamt erhalten (nach Steuern)",
     "now": "{max_drawdown_date:%Y-%m-%d}; aktuell {current_drawdown}",
-    "portfolio_value_vs_cost_basis": "Portfoliowert im Vergleich zum Einstandswert",
+    "portfolio_value_vs_net_contributions": "Portfoliowert im Vergleich zu den Nettoeinzahlungen",
     "current_value_cost_unrealized_profit": "Aktueller Wert (Einstandswert + unrealisierter Gewinn)",
-    "cost_basis_of_held_assets": "Einstandswert der gehaltenen Anlagen",
     "cumulative_total_profit_realized_unrealized": "Kumulierter Gesamtgewinn (realisiert + unrealisiert + Dividenden)",
     "same_contributions": "{benchmark_name} (gleiche Einzahlungen)"
   },
@@ -194,6 +193,7 @@
     "purchased": "gekauft am {bought:%Y-%m-%d}",
     "at_the_closing_price": "zum Schlusskurs",
     "fee": "Gebühr {fee}",
+    "interest_period": "Zinsen, Periode {period}/{periods}",
     "transaction_history": "Transaktionshistorie",
     "operations": "Vorgänge: {transactions_count}",
     "date": "Datum",
@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Monat",
     "month_by_month": "Monat für Monat",
-    "newest_first_net_contributions_change": "Neueste zuerst. Nettoeinzahlungen = Veränderung des Einstandswerts der gehaltenen Anlagen im Monat."
+    "newest_first_net_contributions_change": "Neueste zuerst. Nettoeinzahlungen = eingezahltes minus entnommenes Geld (Verkäufe, Dividenden) im Monat."
   },
   "risk": {
     "risk_analysis": "Risikoanalyse",
@@ -312,13 +312,13 @@
     "directories": "{directories_count} Verzeichnisse",
     "from": "ab {start:%Y-%m-%d}",
     "report_currency": "Berichtswährung: {currency}",
-    "cost": "Kosten: {invested}",
+    "net_contributions": "Nettoeinzahlungen: {contributions}",
     "of_capital": "{return_on_capital} des Kapitals",
     "by_contribution_timing": "nach Zeitpunkt der Einzahlungen",
     "received_in_total": "insgesamt erhalten",
     "closed_redeemed": "geschlossen/zurückgezahlt",
     "now": "aktuell {current_drawdown}",
-    "value_vs_cost_basis": "Wert im Vergleich zum Einstandswert ({currency})",
+    "value_vs_net_contributions": "Wert im Vergleich zu den Nettoeinzahlungen ({currency})",
     "value": "Wert",
     "cumulative_twr": "Kumulierte TWR (%)",
     "monthly_profit": "Monatsgewinn ({currency})",
@@ -330,7 +330,7 @@
   "prices": {
     "prices_and_trades": "Kurse und Transaktionen",
     "closing_price_in_the_quote": "Schlusskurs in der Notierungswährung. ▲ Kauf, ▼ Verkauf (zum Transaktionskurs). Gestrichelte Linie: durchschnittlicher Einstandskurs.",
-    "position_closed": "Position geschlossen",
+    "closed_positions_not_shown": "Nicht gezeigte geschlossene Positionen: {closed_count}. Ihre Transaktionen stehen in der Transaktionshistorie.",
     "units_avg_cost": "{units} Stück · Ø Einstandskurs {average}",
     "could_not_fetch_prices": "Kurse konnten nicht abgerufen werden",
     "last": " · zuletzt {last} ({last_2})"
@@ -355,7 +355,7 @@
     "goal": "Ziel: {goal}",
     "of_the_goal": "{progress} des Ziels",
     "to_go": "noch {remaining}",
-    "cost_basis": "Einstandswert: {iloc}",
+    "net_contributions": "Nettoeinzahlungen: {contributions}",
     "to_go_2": "Noch offen",
     "of_the_way_ahead": "{progress} des Weges geschafft",
     "average_deposit_month": "Durchschnittliche Einzahlung / Monat",
@@ -376,7 +376,7 @@
     "estimated_date": "Voraussichtliches Datum",
     "the_projection_assumes_a_constant": "• Die Prognose geht von einer konstanten monatlichen Einzahlung (Nettodurchschnitt des letzten Jahres) und einer konstanten Jahresrendite aus – sie ist eine Veranschaulichung, kein Versprechen.",
     "the_rate_in_the_projection": "• Der Kurs {currency}/{goal_currency} ist in der Prognose fest (der heutige); die Historie verwendet den Kurs des jeweiligen Tages.",
-    "net_deposit_change_in_the": "• Nettoeinzahlung = Veränderung des Einstandswerts der gehaltenen Anlagen, wie in der Benchmark-Simulation."
+    "net_deposit_change_in_the": "• Nettoeinzahlung = eingezahltes minus entnommenes Geld (Verkäufe, Dividenden), wie in der Benchmark-Simulation."
   },
   "methodology": {
     "methodology_and_glossary": "Methodik und Glossar",

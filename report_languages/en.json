@@ -85,7 +85,7 @@
     "per_year": "{twr_annual} per year",
     "since_inception_by_contribution_timing": "since inception, by contribution timing",
     "per_year_irr_annual": "{irr_annual} per year",
-    "cost_basis": "cost basis: {currently_invested}",
+    "net_contributions": "net contributions: {contributions}",
     "of_capital": "{revenue_on_capital} of capital",
     "time_weighted_return_twr": "Time-weighted return (TWR)",
     "money_weighted_return_irr": "Money-weighted return (IRR)",
@@ -94,9 +94,8 @@
     "closed_and_redeemed_positions": "closed and redeemed positions",
     "received_in_total_after_tax": "received in total (after tax)",
     "now": "{max_drawdown_date:%Y-%m-%d}; now {current_drawdown}",
-    "portfolio_value_vs_cost_basis": "Portfolio value vs cost basis",
+    "portfolio_value_vs_net_contributions": "Portfolio value vs net contributions",
     "current_value_cost_unrealized_profit": "Current value (cost + unrealized profit)",
-    "cost_basis_of_held_assets": "Cost basis of held assets",
     "cumulative_total_profit_realized_unrealized": "Cumulative total profit (realized + unrealized + dividends)",
     "same_contributions": "{benchmark_name} (same contributions)"
   },
@@ -194,6 +193,7 @@
     "purchased": "purchased {bought:%Y-%m-%d}",
     "at_the_closing_price": "at the closing price",
     "fee": "fee {fee}",
+    "interest_period": "interest, period {period}/{periods}",
     "transaction_history": "Transaction history",
     "operations": "Operations: {transactions_count}",
     "date": "Date",
@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Month",
     "month_by_month": "Month by month",
-    "newest_first_net_contributions_change": "Newest first. Net contributions = change in the cost basis of held assets during the month."
+    "newest_first_net_contributions_change": "Newest first. Net contributions = money put in minus money taken out (sales, dividends) in the month."
   },
   "risk": {
     "risk_analysis": "Risk analysis",
@@ -312,13 +312,13 @@
     "directories": "{directories_count} directories",
     "from": "from {start:%Y-%m-%d}",
     "report_currency": "report currency: {currency}",
-    "cost": "cost: {invested}",
+    "net_contributions": "net contributions: {contributions}",
     "of_capital": "{return_on_capital} of capital",
     "by_contribution_timing": "by contribution timing",
     "received_in_total": "received in total",
     "closed_redeemed": "closed/redeemed",
     "now": "now {current_drawdown}",
-    "value_vs_cost_basis": "Value vs cost basis ({currency})",
+    "value_vs_net_contributions": "Value vs net contributions ({currency})",
     "value": "Value",
     "cumulative_twr": "Cumulative TWR (%)",
     "monthly_profit": "Monthly profit ({currency})",
@@ -330,7 +330,7 @@
   "prices": {
     "prices_and_trades": "Prices and trades",
     "closing_price_in_the_quote": "Closing price in the quote currency. ▲ buy, ▼ sell (at the trade price). Dashed line: average cost.",
-    "position_closed": "position closed",
+    "closed_positions_not_shown": "Closed positions not shown: {closed_count}. Their trades are in the transaction history.",
     "units_avg_cost": "{units} units · avg. cost {average}",
     "could_not_fetch_prices": "Could not fetch prices",
     "last": " · last {last} ({last_2})"
@@ -355,7 +355,7 @@
     "goal": "goal: {goal}",
     "of_the_goal": "{progress} of the goal",
     "to_go": "{remaining} to go",
-    "cost_basis": "cost basis: {iloc}",
+    "net_contributions": "net contributions: {contributions}",
     "to_go_2": "To go",
     "of_the_way_ahead": "{progress} of the way ahead",
     "average_deposit_month": "Average deposit / month",
@@ -376,7 +376,7 @@
     "estimated_date": "Estimated date",
     "the_projection_assumes_a_constant": "• The projection assumes a constant monthly deposit (net average of the last year) and a constant annual return - it is an illustration, not a promise.",
     "the_rate_in_the_projection": "• The {currency}/{goal_currency} rate in the projection is fixed (today's); the history uses each day's own rate.",
-    "net_deposit_change_in_the": "• Net deposit = change in the cost basis of held assets, as in the benchmark simulation."
+    "net_deposit_change_in_the": "• Net deposit = money put in minus money taken out (sales, dividends), as in the benchmark simulation."
   },
   "methodology": {
     "methodology_and_glossary": "Methodology and glossary",

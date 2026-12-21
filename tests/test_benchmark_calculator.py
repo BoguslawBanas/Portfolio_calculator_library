@@ -66,12 +66,11 @@ def test_twr_is_the_tickers_own_price_return_regardless_of_contributions():
     assert twr.iloc[-1]==pytest.approx(expected, abs=1e-3)
 
 
-def test_calculate_irr_populates_irr_column_starting_at_zero():
+def test_irr_column_is_computed_at_construction_starting_at_zero():
     idx=pd.date_range('2024-01-01', '2024-02-01')
     contributions=pd.Series(0.0, index=idx)
     contributions.iloc[0]=1000.0
     benchmark=Benchmark(contributions, 'FAKEUSD', currency='usd', currency_to='usd')
-    benchmark.calculate_irr()
     assert Benchmark.IRR_COLUMN in benchmark.portfolio.columns
     assert benchmark.portfolio[Benchmark.IRR_COLUMN].iloc[0]==pytest.approx(0.0)
 

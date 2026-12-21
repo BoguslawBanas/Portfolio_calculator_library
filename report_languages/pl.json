@@ -85,7 +85,7 @@
     "per_year": "{twr_annual} rocznie",
     "since_inception_by_contribution_timing": "od początku, wg terminów wpłat",
     "per_year_irr_annual": "{irr_annual} rocznie",
-    "cost_basis": "koszt nabycia: {currently_invested}",
+    "net_contributions": "wpłaty netto: {contributions}",
     "of_capital": "{revenue_on_capital} kapitału",
     "time_weighted_return_twr": "Zwrot ważony czasem (TWR)",
     "money_weighted_return_irr": "Zwrot ważony kwotą (IRR)",
@@ -94,9 +94,8 @@
     "closed_and_redeemed_positions": "zamknięte i wykupione pozycje",
     "received_in_total_after_tax": "otrzymane łącznie (po podatku)",
     "now": "{max_drawdown_date:%Y-%m-%d}; obecnie {current_drawdown}",
-    "portfolio_value_vs_cost_basis": "Wartość portfela a koszt nabycia",
+    "portfolio_value_vs_net_contributions": "Wartość portfela a wpłaty netto",
     "current_value_cost_unrealized_profit": "Wartość bieżąca (koszt + zysk niezrealizowany)",
-    "cost_basis_of_held_assets": "Koszt nabycia posiadanych aktywów",
     "cumulative_total_profit_realized_unrealized": "Skumulowany zysk łączny (zrealizowany + niezrealizowany + dywidendy)",
     "same_contributions": "{benchmark_name} (te same wpłaty)"
   },
@@ -194,6 +193,7 @@
     "purchased": "zakup {bought:%Y-%m-%d}",
     "at_the_closing_price": "wg kursu zamknięcia",
     "fee": "prowizja {fee}",
+    "interest_period": "odsetki, okres {period}/{periods}",
     "transaction_history": "Historia transakcji",
     "operations": "Operacji: {transactions_count}",
     "date": "Data",
@@ -208,7 +208,7 @@
   "monthly": {
     "month": "Miesiąc",
     "month_by_month": "Miesiąc po miesiącu",
-    "newest_first_net_contributions_change": "Od najnowszego. Wpłaty netto = zmiana kosztu nabycia posiadanych aktywów w miesiącu."
+    "newest_first_net_contributions_change": "Od najnowszego. Wpłaty netto = pieniądze wpłacone minus wypłacone (sprzedaże, dywidendy) w miesiącu."
   },
   "risk": {
     "risk_analysis": "Analiza ryzyka",
@@ -312,13 +312,13 @@
     "directories": "katalogi: {directories_count}",
     "from": "od {start:%Y-%m-%d}",
     "report_currency": "waluta raportu: {currency}",
-    "cost": "koszt: {invested}",
+    "net_contributions": "wpłaty netto: {contributions}",
     "of_capital": "{return_on_capital} kapitału",
     "by_contribution_timing": "wg terminów wpłat",
     "received_in_total": "otrzymane łącznie",
     "closed_redeemed": "zamknięte/wykupione",
     "now": "obecnie {current_drawdown}",
-    "value_vs_cost_basis": "Wartość a koszt nabycia ({currency})",
+    "value_vs_net_contributions": "Wartość a wpłaty netto ({currency})",
     "value": "Wartość",
     "cumulative_twr": "TWR skumulowany (%)",
     "monthly_profit": "Zysk miesięczny ({currency})",
@@ -330,7 +330,7 @@
   "prices": {
     "prices_and_trades": "Notowania i transakcje",
     "closing_price_in_the_quote": "Kurs zamknięcia w walucie notowania. ▲ zakup, ▼ sprzedaż (po cenie z transakcji). Przerywana linia: średni koszt.",
-    "position_closed": "pozycja zamknięta",
+    "closed_positions_not_shown": "Pominięte zamknięte pozycje: {closed_count}. Ich transakcje są w historii transakcji.",
     "units_avg_cost": "{units} szt. · śr. koszt {average}",
     "could_not_fetch_prices": "Nie udało się pobrać notowań",
     "last": " · ostatnio {last} ({last_2})"
@@ -355,7 +355,7 @@
     "goal": "cel: {goal}",
     "of_the_goal": "{progress} celu",
     "to_go": "brakuje {remaining}",
-    "cost_basis": "koszt nabycia: {iloc}",
+    "net_contributions": "wpłaty netto: {contributions}",
     "to_go_2": "Do celu",
     "of_the_way_ahead": "{progress} drogi przed Tobą",
     "average_deposit_month": "Średnia wpłata / mies.",
@@ -376,7 +376,7 @@
     "estimated_date": "Szacowana data",
     "the_projection_assumes_a_constant": "• Prognoza zakłada stałą miesięczną wpłatę (średnia netto z ostatniego roku) i stały zwrot roczny - to ilustracja, nie obietnica.",
     "the_rate_in_the_projection": "• Kurs {currency}/{goal_currency} w prognozie jest stały (dzisiejszy); w historii liczy się kurs z danego dnia.",
-    "net_deposit_change_in_the": "• Wpłata netto = zmiana kosztu nabycia posiadanych aktywów, tak jak w symulacji benchmarku."
+    "net_deposit_change_in_the": "• Wpłata netto = pieniądze wpłacone minus wypłacone (sprzedaże, dywidendy), tak jak w symulacji benchmarku."
   },
   "methodology": {
     "methodology_and_glossary": "Metodologia i słownik",

@@ -91,7 +91,7 @@ from matplotlib.ticker import FuncFormatter
 from Portfolio_calculator_library import (
     BankAccount, Commodity, Crypto, Currency, DiskCache, Inflation, Portfolio, PolishRetailBonds, PriceSource, Stock,
 )
-from Portfolio_calculator_library.calculator_mixins import IrrMixin, twr_percent
+from Portfolio_calculator_library.calculator_mixins import IrrMixin, twr_percent, net_contributions, peak_capital
 from Portfolio_calculator_library.plot_library import CATEGORICAL_COLORS, COLOR_GOOD, COLOR_CRITICAL, COLOR_OTHER
 
 # --------------------------------------------------------------------------------------------
@@ -348,17 +348,17 @@ def total_inflation_parts(parts: list, index: pd.Index) -> dict:
 
 
 def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dict:
-    """All the report's numbers in one dictionary. Calls portfolio.calculate_irr() if it has not been
-    computed yet (it adds columns to portfolio.data - normal library behaviour). inflation: an Inflation from
-    portfolio.simulate_inflation - adds the 'inflation' entry (compute_inflation's dictionary, None without it)."""
-    if Portfolio.IRR_COLUMN not in portfolio.data.columns:
-        portfolio.calculate_irr()
+    """All the report's numbers in one dictionary. inflation: an Inflation from portfolio.simulate_inflation - adds
+    the 'inflation' entry (compute_inflation's dictionary, None without it)."""
     data=portfolio.data
     if len(data)<2:
         raise ValueError("Portfel nie ma żadnych danych do raportu.")
 
     money_invested=_float_series(data, Portfolio.MONEY_INVESTED_COLUMN)
     profit=_float_series(data, Portfolio.PROFIT_COLUMN)
+    # The user's own money still in (the running total of Portfolio's Cash_flow): what deposits/withdrawals,
+    # contributions and the net deposit charts are measured by - a swap leaves it unchanged.
+    contributions=_float_series(data, Portfolio.CASH_FLOW_COLUMN).cumsum()
     unrealized_plus_dividends=_float_series(data, Portfolio.PROFIT_WITHOUT_REALIZED_COLUMN)
     dividends=_float_series(data, Portfolio.DIVIDEND_COLUMN)
     value=money_invested+_float_series(data, Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN)
@@ -370,14 +370,8 @@ def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dic
     end=data.index[-1]
     days=(end-start).days
 
-    twr_index=1.0+twr/100.0
-    running_max=twr_index.cummax()
-    drawdown=pd.Series(0.0, index=data.index)
-    held=running_max>0
-    drawdown[held]=(twr_index[held]-running_max[held])/running_max[held]*100.0
-
-    month_end=twr_index.resample('ME').last()
-    monthly_return=(month_end/month_end.shift(1).fillna(1.0)-1.0)*100.0
+    drawdown=drawdown_series(twr)
+    monthly_return=monthly_returns(twr)
 
     capital=float(portfolio.total_capital_invested)
     revenue=float(portfolio.total_revenue)
@@ -401,7 +395,7 @@ def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dic
         best_month=(monthly_return.idxmax(), float(monthly_return.max())),
         worst_month=(monthly_return.idxmin(), float(monthly_return.min())),
         weighted_ter=float(portfolio.weighted_ter), ter_cost_per_year=float(portfolio.total_ter_cost_per_year),
-        series=dict(value=value, money_invested=money_invested, profit=profit, twr=twr, irr=irr,
+        series=dict(value=value, money_invested=money_invested, contributions=contributions, profit=profit, twr=twr, irr=irr,
                     drawdown=drawdown, dividends=dividends, realized=profit-unrealized_plus_dividends,
                     unrealized_with_dividends=unrealized_plus_dividends),
         monthly_return=monthly_return,
@@ -413,10 +407,8 @@ def compute_summary(portfolio: Portfolio, benchmark=None, inflation=None) -> dic
 
     bench_twr=None
     if benchmark is not None:
-        if not hasattr(benchmark, 'portfolio') or Portfolio.IRR_COLUMN not in benchmark.portfolio.columns:
-            benchmark.calculate_irr()
         bench_twr=_reindexed(benchmark.data[benchmark.TWR_COLUMN], data.index)
-        bench_irr=_reindexed(benchmark.portfolio[benchmark.IRR_COLUMN], data.index)
+        bench_irr=_reindexed(benchmark.data[benchmark.IRR_COLUMN], data.index)
         bench_profit=_reindexed(benchmark.data[benchmark.PROFIT_COLUMN], data.index)
         summary['benchmark']=dict(twr=bench_twr, irr=bench_irr, profit=bench_profit)
     if inflation is not None:
@@ -498,7 +490,8 @@ def _asset_label(source) -> str:
 
 def build_positions(portfolio: Portfolio) -> list:
     """One row per instrument (ticker / bond code / account), amounts reconstructed from the percentages
-    in distribution_by_ticker_* and the portfolio totals - the same way Portfolio itself does it.
+    in distribution_by_ticker_* and the portfolio totals - the same way Portfolio itself does it - except capital
+    invested, read from capital_invested_by_ticker (its percentages are not of total_capital_invested).
     Sorted: open positions first by value, then closed ones by profit."""
     label_by_key=dict()
     for source in portfolio.sources_by_directory.values():
@@ -509,16 +502,17 @@ def build_positions(portfolio: Portfolio) -> list:
         invested=(portfolio.distribution_by_ticker_currently_invested, portfolio.total_money_currently_invested),
         value=(portfolio.distribution_by_ticker_current_value, portfolio.total_current_value),
         revenue=(portfolio.distribution_by_ticker_revenue, portfolio.total_revenue),
-        capital=(portfolio.distribution_by_ticker_capital_invested, portfolio.total_capital_invested),
     )
     keys=set(portfolio.distribution_by_ticker)
     for percentages, _ in distributions.values():
         keys.update(percentages)
+    keys.update(portfolio.capital_invested_by_ticker)
 
     total_value=float(portfolio.total_current_value)
     rows=list()
     for key in keys:
         amounts={name: float(percentages.get(key, 0.0))/100.0*float(total) for name, (percentages, total) in distributions.items()}
+        amounts['capital']=float(portfolio.capital_invested_by_ticker.get(key, 0))
         rows.append(dict(
             key=key, type=label_by_key.get(key, other_label()),
             value=amounts['value'], share=amounts['value']/total_value*100.0 if total_value else 0.0,
@@ -553,7 +547,7 @@ def build_yearly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr, inf
         row=dict(
             year=year, partial=year==index[-1].year,
             value=at(series['value'], end),
-            net_contributions=at(series['money_invested'], end)-at(series['money_invested'], start),
+            net_contributions=at(series['contributions'], end)-at(series['contributions'], start),
             profit=at(series['profit'], end)-at(series['profit'], start),
             twr=(twr_end/twr_start-1.0)*100.0 if twr_start>0 else 0.0,
             benchmark_twr=None, inflation=None,
@@ -864,7 +858,7 @@ def draw_summary_cards(canvas, summary: dict):
 
     cards=[
         (t('common.current_value'), fmt_money(summary['current_value'], currency),
-         t('summary.cost_basis', currently_invested=fmt_money(summary['currently_invested'], currency)), INK),
+         t('summary.net_contributions', contributions=fmt_money(float(summary['series']['contributions'].iloc[-1]), currency)), INK),
         (t('common.total_profit'), fmt_money(summary['revenue'], currency, signed=True),
          t('summary.of_capital', revenue_on_capital=fmt_pct(summary['revenue_on_capital'], 2, True)), sign_color(summary['revenue'])),
         (t('summary.time_weighted_return_twr'), fmt_pct(summary['twr'], 2, True), twr_sub, sign_color(summary['twr'])),
@@ -888,13 +882,16 @@ def draw_summary_cards(canvas, summary: dict):
 
 
 def draw_value_chart(fig, series: dict, rect: tuple):
-    """Portfolio value against the cost basis of what is held, the gap shaded green (above) or red (below)."""
+    """Portfolio value against net contributions (money put in minus money taken out), so the gap is the total profit,
+    shaded green (above) or red (below). Not against the cost basis held: a sell-and-buy at a gain raises that, as if new
+    money had gone in."""
     ax=add_axes(fig, *rect)
-    style_axes(ax, t('summary.portfolio_value_vs_cost_basis'))
-    ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.6, label=t('summary.current_value_cost_unrealized_profit'))
-    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.2, label=t('summary.cost_basis_of_held_assets'))
-    ax.fill_between(series['value'].index, series['value'], series['money_invested'], where=series['value']>=series['money_invested'], color=COLOR_GOOD, alpha=0.12, lw=0)
-    ax.fill_between(series['value'].index, series['value'], series['money_invested'], where=series['value']<series['money_invested'], color=COLOR_CRITICAL, alpha=0.15, lw=0)
+    style_axes(ax, t('summary.portfolio_value_vs_net_contributions'))
+    value, contributions=series['value'], series['contributions']
+    ax.plot(value.index, value, color=CATEGORICAL_COLORS[0], lw=1.6, label=t('summary.current_value_cost_unrealized_profit'))
+    ax.plot(contributions.index, contributions, color=CATEGORICAL_COLORS[1], lw=1.2, label=t('common.net_contributions'))
+    ax.fill_between(value.index, value, contributions, where=value>=contributions, color=COLOR_GOOD, alpha=0.12, lw=0)
+    ax.fill_between(value.index, value, contributions, where=value<contributions, color=COLOR_CRITICAL, alpha=0.15, lw=0)
     date_axis(ax)
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=7.5, frameon=False)
@@ -1196,7 +1193,7 @@ def page_income_costs(summary: dict, portfolio: Portfolio) -> plt.Figure:
     currency=summary['currency']
     series=summary['series']
 
-    contributions=monthly_totals(series['money_invested'])
+    contributions=monthly_totals(series['contributions'])
     ax=add_axes(fig, 0.11, 0.745, 0.83, 0.15)
     style_axes(ax, t('income_costs.net_deposits_and_withdrawals_per', currency=currency))
     month_bars(ax, contributions, [sign_color(v) for v in contributions.values])
@@ -1472,7 +1469,7 @@ def period_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> l
             row['start']=max(start, first)
             row['twr']=period_return(series['twr'], start)
             row['annual']=None if row['twr'] is None else _annualized(row['twr'], (end-row['start']).days)
-            for key, column in (('profit', 'profit'), ('dividends', 'dividends'), ('contributions', 'money_invested')):
+            for key, column in (('profit', 'profit'), ('dividends', 'dividends'), ('contributions', 'contributions')):
                 row[key]=float(series[column].iloc[-1])-float(series[column].loc[start])
             if benchmark_twr is not None:
                 row['benchmark']=period_return(benchmark_twr, start)
@@ -1491,7 +1488,7 @@ def monthly_table(index: pd.DatetimeIndex, series: dict, benchmark_twr=None) -> 
         row=dict(
             month=str(period),
             value=float(series['value'].loc[end]),
-            contributions=float(series['money_invested'].loc[end])-float(series['money_invested'].loc[previous]),
+            contributions=float(series['contributions'].loc[end])-float(series['contributions'].loc[previous]),
             profit=float(series['profit'].loc[end])-float(series['profit'].loc[previous]),
             dividends=float(series['dividends'].loc[end])-float(series['dividends'].loc[previous]),
             twr=((1.0+float(series['twr'].loc[end])/100.0)/base-1.0)*100.0 if base>0 else None,
@@ -1533,16 +1530,24 @@ def compare_with_benchmark(twr: pd.Series, benchmark_twr: pd.Series) -> dict:
 
 
 class _PartIrr(IrrMixin):
-    """Computes the IRR of a single part (the sum of its sources) with the same method as Portfolio."""
-    MONEY_INVESTED_COLUMN=Portfolio.MONEY_INVESTED_COLUMN
-    PROFIT_COLUMN=Portfolio.PROFIT_COLUMN
+    """Computes the IRR of a part or a total (a sum of sources) with the same method as Portfolio, from its daily
+    cash flows and market value."""
+    CASH_FLOW_COLUMN=Portfolio.CASH_FLOW_COLUMN
     IRR_COLUMN=Portfolio.IRR_COLUMN
-    PREV_MONEY_INVESTED_COLUMN=Portfolio.PREV_MONEY_INVESTED_COLUMN
-    TOTAL_MONEY_COLUMN=Portfolio.TOTAL_MONEY_COLUMN
-    CASHFLOW_COLUMN=Portfolio.CASHFLOW_COLUMN
+    MARKET_VALUE_COLUMN='Market_value'
 
-    def __init__(self, data: pd.DataFrame):
-        self.data=data
+    def __init__(self, cash_flow: pd.Series, market_value: pd.Series):
+        self.data=pd.DataFrame({self.CASH_FLOW_COLUMN: cash_flow, self.MARKET_VALUE_COLUMN: market_value})
+
+    def _market_value(self) -> pd.Series:
+        return self.data[self.MARKET_VALUE_COLUMN]
+
+
+def _cash_flows(money_invested: pd.Series, profit: pd.Series, profit_without_dividends: pd.Series) -> tuple:
+    """(net contributions, daily cash flow) of summed Decimal columns, as Portfolio derives its Cash_flow; the first
+    day's flow is its net contributions (0 on a day zero)."""
+    net=net_contributions(money_invested, profit, profit_without_dividends)
+    return net, net.diff().fillna(net.iloc[0])
 
 
 def _amount(percentages: dict, key, total) -> float:
@@ -1569,21 +1574,22 @@ def build_part_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
 
         money_invested=money(Portfolio.MONEY_INVESTED_COLUMN)
         profit=money(Portfolio.PROFIT_COLUMN)
+        profit_without_dividends=money(Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN)
         invested=money_invested.astype(float)
-        value=invested+money(Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN).astype(float)
-        twr=twr_percent(invested, value, profit)
+        value=invested+profit_without_dividends.astype(float)
+        contributions, cash_flow=_cash_flows(money_invested, profit, profit_without_dividends)
+        twr=twr_percent(cash_flow, value, profit)
         active=np.flatnonzero(((invested!=0) | (profit.astype(float)!=0)).to_numpy())
         first=max(int(active[0])-1, 0) if len(active) else 0
-
-        irr=_PartIrr(pd.DataFrame({Portfolio.MONEY_INVESTED_COLUMN: money_invested.iloc[first:], Portfolio.PROFIT_COLUMN: profit.iloc[first:]}))
-        irr.calculate_irr()
+        irr=_irr_series(cash_flow, value)
 
         series=dict(
-            value=value, money_invested=invested, profit=profit.astype(float), twr=twr,
+            value=value, money_invested=invested, contributions=contributions.astype(float), profit=profit.astype(float), twr=twr,
             dividends=money(Portfolio.DIVIDEND_COLUMN).astype(float),
             realized=profit.astype(float)-money(Portfolio.PROFIT_WITHOUT_REALIZED_COLUMN).astype(float),
         )
-        capital=sum(float(source.total_capital_invested) for source in sources)
+        # The part's own peak of net contributions - a swap between its directories isn't counted twice.
+        capital=float(portfolio.capital_invested_by_part[part])
         revenue=sum(float(source.total_revenue) for source in sources)
 
         # One row per instrument: an instrument held in several directories of the part is summed.
@@ -1594,7 +1600,7 @@ def build_part_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
                 row=rows.setdefault(key, dict(key=key, type=label, value=0.0, revenue=0.0, capital=0.0, invested=0.0))
                 row['value']+=_amount(source.distribution_by_ticker_current_value, key, source.total_current_value)
                 row['revenue']+=_amount(source.distribution_by_ticker_revenue, key, source.total_revenue)
-                row['capital']+=_amount(source.distribution_by_ticker_capital_invested, key, source.total_capital_invested)
+                row['capital']+=float(source.capital_invested_by_ticker[key])
                 row['invested']+=_amount(source.distribution_by_ticker_currently_invested, key, source.total_money_currently_invested)
         instruments=list(rows.values())
         for row in instruments:
@@ -1613,7 +1619,7 @@ def build_part_summaries(portfolio: Portfolio, risk_free: float=0.0) -> list:
             capital=capital, revenue=revenue,
             return_on_capital=revenue/capital*100.0 if capital else None,
             twr=float(twr.iloc[-1]),
-            irr=float(irr.data[Portfolio.IRR_COLUMN].iloc[-1]),
+            irr=float(irr.iloc[-1]),
             risk=compute_risk(twr.iloc[first:], risk_free),
             instruments=instruments,
             buy_days=_commodity_buy_days(index, sources),
@@ -1691,15 +1697,15 @@ def _summed(frames: list, column: str, index: pd.Index) -> pd.Series:
     return total
 
 
-def _irr_series(money_invested: pd.Series, profit: pd.Series) -> pd.Series:
-    """The cumulative IRR (%) of a Money_invested/Profit pair, computed as Portfolio does it, from the day before the
-    first activity; the days before it are 0."""
-    active=np.flatnonzero(((money_invested.astype(float)!=0) | (profit.astype(float)!=0)).to_numpy())
+def _irr_series(cash_flow: pd.Series, market_value: pd.Series) -> pd.Series:
+    """The cumulative IRR (%) of daily cash flows and market value, computed as Portfolio does it, from the day before
+    the first activity; the days before it are 0."""
+    active=np.flatnonzero(((cash_flow.astype(float)!=0) | (market_value.astype(float)!=0)).to_numpy())
     first=max(int(active[0])-1, 0) if len(active) else 0
-    irr=_PartIrr(pd.DataFrame({Portfolio.MONEY_INVESTED_COLUMN: money_invested.iloc[first:], Portfolio.PROFIT_COLUMN: profit.iloc[first:]}))
+    irr=_PartIrr(cash_flow.iloc[first:], market_value.iloc[first:])
     irr.calculate_irr()
     # Only the days before `first` are filled (0); a day the solver could not solve stays NaN, as in Portfolio.
-    return irr.data[Portfolio.IRR_COLUMN].reindex(money_invested.index, fill_value=0.0).astype(float)
+    return irr.data[Portfolio.IRR_COLUMN].reindex(cash_flow.index, fill_value=0.0).astype(float)
 
 
 def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=None, inflations: dict=None) -> dict:
@@ -1716,11 +1722,15 @@ def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=No
 
     money_invested=_summed(frames, Portfolio.MONEY_INVESTED_COLUMN, index)
     profit=_summed(frames, Portfolio.PROFIT_COLUMN, index)
+    profit_without_dividends=_summed(frames, Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN, index)
     invested=money_invested.astype(float)
-    value=invested+_summed(frames, Portfolio.PROFIT_WITHOUT_DIVIDEND_COLUMN, index).astype(float)
+    value=invested+profit_without_dividends.astype(float)
     unrealized_plus_dividends=_summed(frames, Portfolio.PROFIT_WITHOUT_REALIZED_COLUMN, index).astype(float)
-    twr=twr_percent(invested, value, profit)
-    irr=_irr_series(money_invested, profit)
+    # Cash flows from the summed columns (not the portfolios' Cash_flow summed - a flow must not carry on past a
+    # portfolio's last day), so a swap between two of the portfolios nets out too.
+    contributions, cash_flow=_cash_flows(money_invested, profit, profit_without_dividends)
+    twr=twr_percent(cash_flow, value, profit)
+    irr=_irr_series(cash_flow, value)
     drawdown=drawdown_series(twr)
     monthly=monthly_returns(twr)
     profit=profit.astype(float)
@@ -1729,7 +1739,7 @@ def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=No
     start=min(row['start'] for row in rows)
     end=max(row['end'] for row in rows)
     days=(end-start).days
-    capital=sum(row['capital_invested'] for row in rows)
+    capital=float(peak_capital(contributions))
     revenue=sum(row['revenue'] for row in rows)
     current_value=sum(row['current_value'] for row in rows)
     dividends=sum(row['dividends'] for row in rows)
@@ -1742,7 +1752,7 @@ def compute_total_summary(portfolios: dict, summaries: dict, benchmarks: dict=No
     if benchmarks and all(name in benchmarks for name in portfolios):
         benchmark=dict(profit=sum(_reindexed(item.data[item.PROFIT_COLUMN], index) for item in benchmarks.values()))
 
-    series=dict(value=value, money_invested=invested, profit=profit, twr=twr, irr=irr, drawdown=drawdown,
+    series=dict(value=value, money_invested=invested, contributions=contributions.astype(float), profit=profit, twr=twr, irr=irr, drawdown=drawdown,
                 dividends=_summed(frames, Portfolio.DIVIDEND_COLUMN, index).astype(float),
                 realized=profit-unrealized_plus_dividends, unrealized_with_dividends=unrealized_plus_dividends)
     inflation=None
@@ -1804,6 +1814,15 @@ def collect_transactions(portfolio: Portfolio) -> list:
             for (bought, code), cancellations in source.cancellations.items():
                 for cancel_date, units in cancellations:
                     add(cancel_date, directory, code, 'early_redemption', units, currency='PLN', note=t('transactions.purchased', bought=bought))
+            # Interest paid out (ROR/DOR/COI), as the Treasury pays it: gross in PLN plus the tax
+            # withheld, the same two operations a stock dividend has.
+            for _, payout in source.interest_payouts.iterrows():
+                code=payout[source.PAYOUT_ISIN_COLUMN]
+                add(payout[source.PAYOUT_DATE_COLUMN], directory, code, 'dividend', payout[source.PAYOUT_UNITS_COLUMN],
+                    amount=payout[source.PAYOUT_GROSS_COLUMN], currency=source.NATIVE_CURRENCY,
+                    note=t('transactions.interest_period', period=payout[source.PAYOUT_PERIOD_COLUMN], periods=payout[source.PAYOUT_PERIODS_COLUMN]))
+                if payout[source.PAYOUT_TAX_COLUMN]:
+                    add(payout[source.PAYOUT_DATE_COLUMN], directory, code, 'dividend_tax', amount=payout[source.PAYOUT_TAX_COLUMN], currency=source.NATIVE_CURRENCY)
             continue
 
         for _, row in source.dataframe.iterrows():
@@ -2317,7 +2336,7 @@ def page_part(summary: dict, item: dict) -> plt.Figure:
     subtitle(canvas, fit_items(description[0], description[1:]))
     cards=[
         (t('common.current_value'), fmt_money(item['current_value'], currency),
-         t('part.cost', invested=fmt_money(item['invested'], currency)), INK),
+         t('part.net_contributions', contributions=fmt_money(float(series['contributions'].iloc[-1]), currency)), INK),
         (t('common.total_profit'), fmt_money(item['revenue'], currency, signed=True),
          t('part.of_capital', return_on_capital=opt_pct(item['return_on_capital'])), sign_color(item['revenue'])),
         ('TWR', fmt_pct(item['twr'], 2, True), f"CAGR: {opt_pct(risk['cagr'])}", sign_color(item['twr'])),
@@ -2332,9 +2351,9 @@ def page_part(summary: dict, item: dict) -> plt.Figure:
     paragraphs(canvas, 0.7405, [short_history_warning((summary['end']-item['start']).days)], color=WARNING)
 
     ax=add_axes(fig, 0.11, 0.575, 0.83, 0.13)
-    style_axes(ax, t('part.value_vs_cost_basis', currency=currency))
+    style_axes(ax, t('part.value_vs_net_contributions', currency=currency))
     ax.plot(series['value'].index, series['value'], color=CATEGORICAL_COLORS[0], lw=1.4, label=t('part.value'))
-    ax.plot(series['money_invested'].index, series['money_invested'], color=CATEGORICAL_COLORS[1], lw=1.1, label=t('common.cost'))
+    ax.plot(series['contributions'].index, series['contributions'], color=CATEGORICAL_COLORS[1], lw=1.1, label=t('common.net_contributions'))
     date_axis(ax)
     number_axis(ax)
     ax.legend(loc='upper left', fontsize=6.8, frameon=False)
@@ -2377,7 +2396,20 @@ def page_part(summary: dict, item: dict) -> plt.Figure:
 # --------------------------------------------------------------------------------------------
 
 def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force_refresh: bool=False) -> list:
-    tickers=sorted(set(portfolio.ticker_by_isin.values()))
+    """Price charts with the trades marked, only for the stocks/ETFs held today (units summed over every directory, so
+    a ticker sold in one directory but held in another is shown, with all its trades). Closed positions are left out
+    - they have no average cost to compare with, and their trades are in the transaction history - and counted in a
+    note under the last chart. No position held -> no pages."""
+    trades_by_ticker=dict()
+    position_by_ticker=dict()
+    for ticker in sorted(set(portfolio.ticker_by_isin.values())):
+        trades=portfolio.stock_transactions(ticker)
+        units, average=position_from_trades(trades)
+        if average is not None:
+            trades_by_ticker[ticker]=trades
+            position_by_ticker[ticker]=(units, average)
+    closed_count=len(set(portfolio.ticker_by_isin.values()))-len(trades_by_ticker)
+    tickers=list(trades_by_ticker)
     value_by_ticker={row['key']: row['value'] for row in summary['positions']}
     tickers.sort(key=lambda ticker: -value_by_ticker.get(ticker, 0.0))
     currency_by_ticker=dict()
@@ -2394,11 +2426,11 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
             row, column=divmod(position, 2)
             ax=add_axes(fig, 0.09+column*0.47, 0.665-row*0.29, 0.38, 0.19)
             style_axes(ax)
-            trades=portfolio.stock_transactions(ticker)
-            units, average=position_from_trades(trades)
+            trades=trades_by_ticker[ticker]
+            units, average=position_by_ticker[ticker]
             quote=str(currency_by_ticker.get(ticker, '')).upper()
             ax.text(0.0, 1.14, f"{ticker} ({quote})", transform=ax.transAxes, fontsize=9, fontweight='bold', color=INK)
-            held=t('prices.position_closed') if average is None else t('prices.units_avg_cost', units=fmt_number(units, 4), average=fmt_number(average))
+            held=t('prices.units_avg_cost', units=fmt_number(units, 4), average=fmt_number(average))
             try:
                 close=fetch_prices(ticker, trades.index.min()-pd.DateOffset(days=30), cache_dir, force_refresh)
             except Exception as error:
@@ -2408,17 +2440,19 @@ def pages_prices(portfolio: Portfolio, summary: dict, cache_dir: str=None, force
                 empty_note(ax, t('prices.could_not_fetch_prices'))
                 continue
             last=float(close.iloc[-1])
-            change='' if average is None else t('prices.last', last=fmt_number(last), last_2=fmt_pct((last/average-1.0)*100.0, 1, True))
+            change=t('prices.last', last=fmt_number(last), last_2=fmt_pct((last/average-1.0)*100.0, 1, True))
             ax.text(0.0, 1.04, held+change, transform=ax.transAxes, fontsize=6.6, color=MUTED)
             ax.plot(close.index, close, color=CATEGORICAL_COLORS[0], lw=1.1)
             for state, marker, color in (('buy', '^', COLOR_GOOD), ('sell', 'v', COLOR_CRITICAL)):
                 marked=trades[trades[Stock.SOURCE_TYPE_COLUMN]==state]
                 if len(marked):
                     ax.scatter(marked.index, marked[Stock.CSV_PRICE_OF_UNIT_COLUMN].astype(float), marker=marker, s=34, color=color, edgecolor='white', lw=0.6, zorder=3)
-            if average is not None:
-                ax.axhline(average, color=MUTED, lw=0.9, ls='--')
+            ax.axhline(average, color=MUTED, lw=0.9, ls='--')
             date_axis(ax)
             number_axis(ax, '', 0 if close.max()>=100 else 2)
+        if number==len(chunks) and closed_count:
+            last_row=(len(chunk)-1)//2
+            notes_block(canvas, 0.665-last_row*0.29-0.045, [t('prices.closed_positions_not_shown', closed_count=closed_count)])
         figures.append(fig)
     return figures
 
@@ -2519,16 +2553,16 @@ def pages_transactions(transactions: list) -> list:
 
 
 def goal_series(summary: dict, goal_currency: str, cache_dir: str=None, force_refresh: bool=False) -> tuple:
-    """(portfolio value, cost basis, rate) in the goal currency - each day at its own rate, so that the
-    history does not jump when the rate changes later. The same currency -> rate 1."""
+    """(portfolio value, net contributions, rate) in the goal currency - each day at its own rate, so that the history
+    does not jump when the rate changes later. The same currency -> rate 1."""
     value=summary['series']['value']
-    invested=summary['series']['money_invested']
+    contributions=summary['series']['contributions']
     if goal_currency.upper()==summary['currency'].upper():
         rate=pd.Series(1.0, index=value.index)
     else:
         fx=Currency(summary['currency'], goal_currency, value.index[0].to_pydatetime(), cache_dir=cache_dir, force_refresh=force_refresh)
         rate=fx.data[Currency.CLOSE_COLUMN].astype(float).reindex(value.index).ffill().bfill()
-    return value*rate, invested*rate, rate
+    return value*rate, contributions*rate, rate
 
 
 def goal_path(value: float, monthly: float, annual_pct: float, months: int) -> np.ndarray:
@@ -2553,16 +2587,17 @@ def months_to_goal(value: float, goal: float, monthly: float, annual_pct: float)
 def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=None, force_refresh: bool=False) -> plt.Figure:
     goal_currency=goal_currency.upper()
     fig, canvas=new_page(t('goal.goal_tracker_the_road_to', goal=fmt_number(goal, 0), goal_currency=goal_currency))
-    value, invested, rate=goal_series(summary, goal_currency, cache_dir, force_refresh)
+    value, contributions, rate=goal_series(summary, goal_currency, cache_dir, force_refresh)
     current=float(value.iloc[-1])
     progress=max(current, 0.0)/goal*100.0
     remaining=max(goal-current, 0.0)
 
     window=min(GOAL_CONTRIBUTION_DAYS, max((value.index[-1]-value.index[0]).days, 1))
     start_day=value.index[-1]-pd.Timedelta(days=window)
-    before=invested[invested.index<=start_day]
-    baseline=float(before.iloc[-1]) if len(before) else float(invested.iloc[0])
-    monthly=(float(invested.iloc[-1])-baseline)/(window/30.4375)
+    # The average deposit is the growth of net contributions, so money moved from one position to another isn't one.
+    before=contributions[contributions.index<=start_day]
+    baseline=float(before.iloc[-1]) if len(before) else float(contributions.iloc[0])
+    monthly=(float(contributions.iloc[-1])-baseline)/(window/30.4375)
     monthly=max(monthly, 0.0)
 
     subtitle(canvas, t('goal.portfolio_value_converted_to_each', goal_currency=goal_currency, end=summary['end']))
@@ -2581,7 +2616,7 @@ def page_goal(summary: dict, goal: float, goal_currency: str, cache_dir: str=Non
 
     cards=[
         (t('common.current_value'), fmt_money(current, goal_currency, 0),
-         t('goal.cost_basis', iloc=fmt_money(float(invested.iloc[-1]), goal_currency, 0)), INK),
+         t('goal.net_contributions', contributions=fmt_money(float(contributions.iloc[-1]), goal_currency, 0)), INK),
         (t('goal.to_go_2'), fmt_money(remaining, goal_currency, 0),
          t('goal.of_the_way_ahead', progress=fmt_pct(100.0-min(progress, 100.0), 1)), INK),
         (t('goal.average_deposit_month'), fmt_money(monthly, goal_currency, 0),

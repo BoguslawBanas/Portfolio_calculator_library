@@ -95,7 +95,7 @@
     "per_year": "每年 {twr_annual}",
     "since_inception_by_contribution_timing": "自成立以来，考虑投入时间",
     "per_year_irr_annual": "每年 {irr_annual}",
-    "cost_basis": "成本基准：{currently_invested}",
+    "net_contributions": "净投入：{contributions}",
     "of_capital": "占资本的 {revenue_on_capital}",
     "time_weighted_return_twr": "时间加权收益率 (TWR)",
     "money_weighted_return_irr": "资金加权收益率 (IRR)",
@@ -104,9 +104,8 @@
     "closed_and_redeemed_positions": "已平仓和已赎回的头寸",
     "received_in_total_after_tax": "累计收到 (税后)",
     "now": "{max_drawdown_date:%Y-%m-%d}；当前 {current_drawdown}",
-    "portfolio_value_vs_cost_basis": "组合价值与成本基准",
+    "portfolio_value_vs_net_contributions": "组合价值与净投入",
     "current_value_cost_unrealized_profit": "当前价值 (成本 + 未实现收益)",
-    "cost_basis_of_held_assets": "持有资产的成本基准",
     "cumulative_total_profit_realized_unrealized": "累计总收益 (已实现 + 未实现 + 股息)",
     "same_contributions": "{benchmark_name} (相同投入)"
   },
@@ -204,6 +203,7 @@
     "purchased": "购买于 {bought:%Y-%m-%d}",
     "at_the_closing_price": "按收盘价",
     "fee": "手续费 {fee}",
+    "interest_period": "利息，第 {period}/{periods} 期",
     "transaction_history": "交易记录",
     "operations": "操作数：{transactions_count}",
     "date": "日期",
@@ -218,7 +218,7 @@
   "monthly": {
     "month": "月份",
     "month_by_month": "逐月明细",
-    "newest_first_net_contributions_change": "最新的在前。净投入 = 当月持有资产成本基准的变化。"
+    "newest_first_net_contributions_change": "最新的在前。净投入 = 当月投入的资金减去取出的资金（卖出、股息）。"
   },
   "risk": {
     "risk_analysis": "风险分析",
@@ -322,13 +322,13 @@
     "directories": "{directories_count} 个目录",
     "from": "自 {start:%Y-%m-%d}",
     "report_currency": "报告币种：{currency}",
-    "cost": "成本：{invested}",
+    "net_contributions": "净投入：{contributions}",
     "of_capital": "占资本的 {return_on_capital}",
     "by_contribution_timing": "考虑投入时间",
     "received_in_total": "累计收到",
     "closed_redeemed": "已平仓/已赎回",
     "now": "当前 {current_drawdown}",
-    "value_vs_cost_basis": "价值与成本基准 ({currency})",
+    "value_vs_net_contributions": "价值与净投入 ({currency})",
     "value": "价值",
     "cumulative_twr": "累计 TWR (%)",
     "monthly_profit": "月收益 ({currency})",
@@ -340,7 +340,7 @@
   "prices": {
     "prices_and_trades": "价格与交易",
     "closing_price_in_the_quote": "以计价币种表示的收盘价。▲ 买入，▼ 卖出 (按成交价)。虚线：平均成本。",
-    "position_closed": "已平仓",
+    "closed_positions_not_shown": "未显示的已平仓头寸：{closed_count}。其交易见交易记录。",
     "units_avg_cost": "{units} 份 · 平均成本 {average}",
     "could_not_fetch_prices": "无法获取价格",
     "last": " · 最新 {last} ({last_2})"
@@ -365,7 +365,7 @@
     "goal": "目标：{goal}",
     "of_the_goal": "已完成目标的 {progress}",
     "to_go": "还差 {remaining}",
-    "cost_basis": "成本基准：{iloc}",
+    "net_contributions": "净投入：{contributions}",
     "to_go_2": "还差",
     "of_the_way_ahead": "已走完 {progress} 的路程",
     "average_deposit_month": "平均存入 / 月",
@@ -386,7 +386,7 @@
     "estimated_date": "预计日期",
     "the_projection_assumes_a_constant": "• 预测假设每月存入金额恒定 (最近一年的净平均值) 且年收益率恒定 - 仅为示意，并非承诺。",
     "the_rate_in_the_projection": "• 预测中 {currency}/{goal_currency} 的汇率固定为今日汇率；历史部分使用每天各自的汇率。",
-    "net_deposit_change_in_the": "• 净存入 = 持有资产成本基准的变化，与基准模拟中的口径一致。"
+    "net_deposit_change_in_the": "• 净存入 = 投入的资金减去取出的资金（卖出、股息），与基准模拟中的口径一致。"
   },
   "methodology": {
     "methodology_and_glossary": "方法与术语表",
