@@ -14,7 +14,7 @@ or file layout.
   `Plot.money_plot`/`performance_plot`/`benchmark_comparison_plot`/`period_return_bar_plot`,
   `resample()` and `calculate_money_earned_between_dates*` work without calling `calculate_irr()`
   first (they used to raise `AttributeError` on a `Portfolio` that never had it called). Building
-  one takes longer: about 0.1 s for 2 years of history, 1 s for 10. `calculate_irr()` is still
+  one takes longer: about 0.05 s for 2 years of history, 0.5 s for 10. `calculate_irr()` is still
   there; calling it again recomputes the IRR and undoes a `resample()`. The lazy IRR guards in
   `Plot` and `generate_report.py` are gone.
 - **Real cash flows, and swaps.** Cash flows used to be read from changes in `Money_invested` (cost
