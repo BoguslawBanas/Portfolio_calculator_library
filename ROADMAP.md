@@ -1,10 +1,6 @@
 # Roadmap
 
-Known gaps and possible future improvements. Those under 0.7 are planned for that release; the rest are not yet scheduled to any.
-
-## 0.7
-
-- A `currency_conversion` column in `buy.csv`, alongside `fee`, for the cost of converting currencies: buys are converted at the market rate of the day, which leaves out what the broker charges on top. Still to decide what the column holds. A percentage gives the same result as adding it to `fee`; recording what was actually paid (amount and currency, as `Commodity` does with `Money_invested`/`currency`) gives an exact cost basis, and then sells and dividends need the same
+Known gaps and possible future improvements, not yet scheduled to any release.
 
 ## Features & correctness
 
